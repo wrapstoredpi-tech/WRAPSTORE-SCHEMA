@@ -166,6 +166,7 @@ const Products = () => {
         return {
           ...p,
           mah: p.mah || lp.mah || null,
+          color_hex: p.color_hex || lp.color_hex || null,
           strap_mm: p.strap_mm || lp.strap_mm || null,
           pin_type: p.pin_type || lp.pin_type || null,
           cable_type: p.cable_type || lp.cable_type || null,
@@ -425,8 +426,22 @@ const Products = () => {
                           </code>
                         </td>
                         <td>
-                          <div style={{ fontWeight: 600, fontSize: '13px' }}>
-                            {displayName}
+                          <div style={{ fontWeight: 600, fontSize: '13px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            {p.color_hex && (
+                              <span
+                                style={{
+                                  width: '9px',
+                                  height: '9px',
+                                  borderRadius: '50%',
+                                  backgroundColor: p.color_hex,
+                                  border: '1px solid rgba(0,0,0,0.15)',
+                                  display: 'inline-block',
+                                  flexShrink: 0,
+                                }}
+                                title={p.color_variants ? `${p.color_variants} (${p.color_hex})` : p.color_hex}
+                              />
+                            )}
+                            <span>{displayName}</span>
                           </div>
                           {p.categories?.name && (
                             <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: 1 }}>

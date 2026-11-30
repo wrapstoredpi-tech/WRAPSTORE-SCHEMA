@@ -286,8 +286,22 @@ const ProductApproval = () => {
                       </code>
                       <span className="product-type-tag">{formatProductType(p)}</span>
                     </div>
-                    <div style={{ fontWeight: 700, fontSize: '14px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {displayName}
+                    <div style={{ fontWeight: 700, fontSize: '14px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      {p.color_hex && (
+                        <span
+                          style={{
+                            width: '10px',
+                            height: '10px',
+                            borderRadius: '50%',
+                            backgroundColor: p.color_hex,
+                            border: '1px solid rgba(0,0,0,0.15)',
+                            display: 'inline-block',
+                            flexShrink: 0,
+                          }}
+                          title={p.color_variants ? `${p.color_variants} (${p.color_hex})` : p.color_hex}
+                        />
+                      )}
+                      <span>{displayName}</span>
                     </div>
                     <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
                       Submitted by {p.profiles?.full_name || p.profiles?.email || 'Store Manager'} ·{' '}
@@ -411,6 +425,27 @@ const ProductApproval = () => {
                       <div>{p.mobile_brand || 'Universal'}</div>
                       <div style={{ color: 'var(--text-muted)', fontSize: '12px' }}>{p.mobile_model || 'All models'}</div>
                     </div>
+
+                    {(p.color_variants || p.color_hex) && (
+                      <div>
+                        <div style={{ fontWeight: 600, color: 'var(--text-muted)', fontSize: '11px', textTransform: 'uppercase', marginBottom: 4 }}>
+                          Colour Variant
+                        </div>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                          {p.color_hex && (
+                            <span style={{
+                              width: '12px',
+                              height: '12px',
+                              borderRadius: '50%',
+                              backgroundColor: p.color_hex,
+                              border: '1px solid rgba(0,0,0,0.15)',
+                              display: 'inline-block',
+                            }} />
+                          )}
+                          <span>{p.color_variants || 'Custom'} {p.color_hex ? `(${p.color_hex})` : ''}</span>
+                        </div>
+                      </div>
+                    )}
 
                     {p.collection && (
                       <div>

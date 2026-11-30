@@ -125,6 +125,7 @@ CREATE TABLE IF NOT EXISTS products (
   mobile_brand        TEXT,
   mobile_model        TEXT,
   color_variants      TEXT,
+  color_hex           TEXT,
   description         TEXT,
   purchase_price      NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (purchase_price >= 0),
   selling_price       NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (selling_price >= 0),
@@ -160,6 +161,7 @@ CREATE INDEX IF NOT EXISTS idx_products_collection ON products(collection);
 CREATE INDEX IF NOT EXISTS idx_products_magsafe ON products(magsafe);
 CREATE INDEX IF NOT EXISTS idx_products_mah ON products(mah);
 CREATE INDEX IF NOT EXISTS idx_products_strap_mm ON products(strap_mm);
+CREATE INDEX IF NOT EXISTS idx_products_color_hex ON products(color_hex);
 ALTER TABLE products DISABLE ROW LEVEL SECURITY;
 
 -- ============================================================

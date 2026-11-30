@@ -111,6 +111,7 @@ const EditProduct = () => {
     mobile_brand: product.mobile_brand || '',
     mobile_model: product.mobile_model || '',
     color_variants: product.color_variants || '',
+    color_hex: product.color_hex || '',
     collection: product.collection || '',
     magsafe: product.magsafe === true || product.magsafe === 'Yes' || product.magsafe === 'true',
     mah: product.mah || '',

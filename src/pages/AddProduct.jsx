@@ -79,6 +79,15 @@ const DEFAULT_CATEGORIES = [
 
 const DEFAULT_GENERIC_COLORS = ['Black', 'White', 'Clear', 'Blue', 'Red', 'Purple']
 
+const DEFAULT_COLOR_HEX = {
+  Black: '#111827',
+  White: '#FFFFFF',
+  Clear: '#E5E7EB',
+  Blue: '#2563EB',
+  Red: '#DC2626',
+  Purple: '#7C3AED',
+}
+
 const MAH_OPTIONS = ['5000mah', '10000mah', '15000mah', '20000mah']
 const STRAP_MM_OPTIONS = ['38', '40', '41', '42', '44', '45', '46', '49']
 const PIN_TYPE_OPTIONS = ['Type C to C', 'Lightning Cable']
@@ -160,6 +169,7 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
     selling_price: '',
     quantity: '',
     color: '',
+    color_hex: '',
     model: '',
     mah: '',
     strap_mm: '',
@@ -262,12 +272,16 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
       ? form.name.trim()
       : (isTemperedGlass ? 'Tempered Glass' : (isWatchStrap ? 'Watch Strap' : (isCable ? 'Cable' : 'Product')))
     const baseVarName = variantDraft.name.trim() || defaultProdTitle
+    const assignedColorHex = variantDraft.color
+      ? (colorHexMap[variantDraft.color] || DEFAULT_COLOR_HEX[variantDraft.color] || variantDraft.color_hex || null)
+      : null
 
     const newVariants = variantDraft.images.map((img, idx) => {
       const singleImg = { ...img, isPrimary: true }
       return {
         ...variantDraft,
         color: variantDraft.color || null,
+        color_hex: assignedColorHex,
         model: variantDraft.model || null,
         mah: isPowerBank ? (variantDraft.mah || null) : null,
         strap_mm: isWatchStrap ? (variantDraft.strap_mm || null) : null,
@@ -343,6 +357,10 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
       ? temperedVariantName
       : (shouldShowColourVariants ? (variantDraft.color || null) : null)
 
+    const assignedColorHex = assignedColor
+      ? (colorHexMap[assignedColor] || DEFAULT_COLOR_HEX[assignedColor] || variantDraft.color_hex || null)
+      : null
+
     const assignedModel = variantDraft.model || null
     const assignedMah = isPowerBank ? (variantDraft.mah || null) : null
     const assignedStrapMm = isWatchStrap ? (variantDraft.strap_mm || null) : null
@@ -384,6 +402,7 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
       setVariantsList(prev => prev.map(v => v.id === editingVariantId ? {
         ...variantDraft,
         color: assignedColor || null,
+        color_hex: assignedColorHex,
         model: assignedModel || v.model || null,
         mah: assignedMah || v.mah || null,
         strap_mm: assignedStrapMm || v.strap_mm || null,
@@ -402,6 +421,7 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
       const newVar = {
         ...variantDraft,
         color: assignedColor || null,
+        color_hex: assignedColorHex,
         model: assignedModel,
         mah: assignedMah,
         strap_mm: assignedStrapMm,
@@ -444,6 +464,7 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
       selling_price: '',
       quantity: '',
       color: '',
+      color_hex: '',
       model: '',
       mah: '',
       strap_mm: '',
@@ -460,10 +481,13 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
   const handleEditVariant = (variant) => {
     setEditingVariantId(variant.id)
     const rawModel = variant.model || variant.mobile_model || ''
+    const assignedColor = variant.color || variant.color_variants || ''
+    const hex = variant.color_hex || (assignedColor ? colorHexMap[assignedColor] || DEFAULT_COLOR_HEX[assignedColor] : '')
     setVariantDraft({
       ...variant,
       model: rawModel,
-      color: variant.color || variant.color_variants || '',
+      color: assignedColor,
+      color_hex: hex || '',
       mah: variant.mah || '',
       strap_mm: variant.strap_mm || '',
       pin_type: variant.pin_type || '',
@@ -694,13 +718,32 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
   }, [form.mobile_brand, form.product_type, isIpadCategory])
 
   // Colour Variants State
+  const [colorHexMap, setColorHexMap] = useState(() => {
+    try {
+      const saved = localStorage.getItem('wrapstore_color_hex_map')
+      return saved ? { ...DEFAULT_COLOR_HEX, ...JSON.parse(saved) } : DEFAULT_COLOR_HEX
+    } catch {
+      return DEFAULT_COLOR_HEX
+    }
+  })
   const [availableColors, setAvailableColors] = useState(() => {
     const prefilled = parseModels(prefillData?.color_variants || prefillData?.color)
-    return Array.from(new Set([...DEFAULT_GENERIC_COLORS, ...prefilled]))
+    let savedColorNames = []
+    try {
+      const saved = localStorage.getItem('wrapstore_color_hex_map')
+      if (saved) {
+        savedColorNames = Object.keys(JSON.parse(saved))
+      }
+    } catch {
+      // ignore
+    }
+    return Array.from(new Set([...DEFAULT_GENERIC_COLORS, ...savedColorNames, ...prefilled]))
   })
   const [selectedColors, setSelectedColors] = useState(() => parseModels(prefillData?.color_variants || prefillData?.color))
   const [showAddColorInput, setShowAddColorInput] = useState(false)
-  const [newColorInput, setNewColorInput] = useState('')
+  const [newColorHex, setNewColorHex] = useState('#111827')
+  const [newColorName, setNewColorName] = useState('')
+  const colorNameInputRef = useRef(null)
 
   useEffect(() => {
     if (prefillData) {
@@ -710,6 +753,10 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
 
       setSelectedColors(prefilledColors)
       setAvailableColors(prev => Array.from(new Set([...prev, ...prefilledColors])))
+
+      if (prefillData.color_variants && prefillData.color_hex) {
+        setColorHexMap(prev => ({ ...prev, [prefillData.color_variants]: prefillData.color_hex }))
+      }
 
       if (prefillData.mobile_model) {
         setSelectedModels(parseModels(prefillData.mobile_model))
@@ -824,6 +871,10 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
 
         if (mappedImages.length) setImages(mappedImages)
 
+        if (colorVal && prodData.color_hex) {
+          setColorHexMap(prev => ({ ...prev, [colorVal]: prodData.color_hex }))
+        }
+
         const initialVariant = {
           id: `variant-existing-${prodData.id}`,
           name: prodData.name || '',
@@ -833,6 +884,7 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
           selling_price: prodData.selling_price?.toString() || '',
           quantity: prodData.current_stock?.toString() || '',
           color: colorVal,
+          color_hex: prodData.color_hex || '',
           model: prodData.mobile_model || '',
           mah: prodData.mah || '',
           strap_mm: prodData.strap_mm || '',
@@ -995,15 +1047,50 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
   }
 
   const handleAddCustomColor = () => {
-    const trimmed = newColorInput.trim()
-    if (!trimmed) return
-    const formatted = trimmed.charAt(0).toUpperCase() + trimmed.slice(1)
-    if (!availableColors.includes(formatted)) {
-      setAvailableColors(prev => [...prev, formatted])
+    let trimmedHex = newColorHex.trim()
+    const trimmedName = newColorName.trim()
+
+    if (!trimmedHex && !trimmedName) {
+      toast.error('Please enter both #hex code and color name.')
+      return
     }
-    setVariantDraft(prev => ({ ...prev, color: formatted }))
-    setNewColorInput('')
+    if (!trimmedHex) {
+      toast.error('Please enter a #hex code (e.g. #FF5733).')
+      return
+    }
+    if (!trimmedHex.startsWith('#')) {
+      trimmedHex = `#${trimmedHex}`
+    }
+    const hexRegex = /^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$/
+    if (!hexRegex.test(trimmedHex)) {
+      toast.error('Invalid hex code. Please enter a valid format like #10B981 or #000.')
+      return
+    }
+    if (!trimmedName) {
+      toast.error('Please enter a name for the hex code.')
+      return
+    }
+
+    const formattedName = trimmedName.charAt(0).toUpperCase() + trimmedName.slice(1)
+    const upperHex = trimmedHex.toUpperCase()
+
+    if (!availableColors.includes(formattedName)) {
+      setAvailableColors(prev => [...prev, formattedName])
+    }
+
+    const updatedHexMap = { ...colorHexMap, [formattedName]: upperHex }
+    setColorHexMap(updatedHexMap)
+    try {
+      localStorage.setItem('wrapstore_color_hex_map', JSON.stringify(updatedHexMap))
+    } catch (e) {
+      console.error('Failed to save color hex map:', e)
+    }
+
+    setVariantDraft(prev => ({ ...prev, color: formattedName }))
+    setNewColorName('')
+    setNewColorHex('#111827')
     setShowAddColorInput(false)
+    toast.success(`Added color "${formattedName}" (${upperHex})`)
   }
 
   // Upload images helper with batch deduplication cache
@@ -1270,6 +1357,7 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
 
         // Assign unique color for THIS variant instance (null if no color chosen)
         const variantColor = v.color || v.color_variant || v.color_variants || null
+        const variantColorHex = v.color_hex || (variantColor ? (colorHexMap[variantColor] || DEFAULT_COLOR_HEX[variantColor] || null) : null)
 
         // Assign unique model for THIS variant instance
         const variantModel = v.model || v.mobile_model || (selectedModels.length > 0 ? (selectedModels[i] || selectedModels[0]) : (form.mobile_model || null))
@@ -1296,6 +1384,7 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
           mobile_brand: v.brand_name || form.mobile_brand || null,
           mobile_model: variantModel,
           color_variants: variantColor,
+          color_hex: variantColorHex,
           mah: variantMah,
           strap_mm: variantStrapMm,
           pin_type: variantPinType,
@@ -1360,6 +1449,9 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
           }
           if (error.message?.includes('color_variants')) {
             delete currentPayload.color_variants
+          }
+          if (error.message?.includes('color_hex') || error.code === 'PGRST204') {
+            delete currentPayload.color_hex
           }
           if (error.message?.includes('collection')) {
             delete currentPayload.collection
@@ -1971,6 +2063,8 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
                       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
                         {availableColors.map(color => {
                           const isSelected = variantDraft.color === color
+                          const hex = colorHexMap[color] || DEFAULT_COLOR_HEX[color]
+                          const isLight = hex && (hex.toLowerCase() === '#ffffff' || hex.toLowerCase() === '#fff' || hex.toLowerCase() === '#e5e7eb')
                           return (
                             <button
                               key={color}
@@ -1994,51 +2088,164 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
                                 boxShadow: isSelected ? '0 2px 4px rgba(0,0,0,0.08)' : 'none',
                               }}
                             >
+                              {hex && (
+                                <span
+                                  style={{
+                                    width: '10px',
+                                    height: '10px',
+                                    borderRadius: '50%',
+                                    backgroundColor: hex,
+                                    border: isLight
+                                      ? '1px solid #9ca3af'
+                                      : (isSelected ? '1px solid rgba(255,255,255,0.7)' : '1px solid rgba(0,0,0,0.15)'),
+                                    display: 'inline-block',
+                                    flexShrink: 0,
+                                  }}
+                                />
+                              )}
                               {isSelected && <span style={{ fontSize: '11px', fontWeight: 800 }}>✓</span>}
                               {color}
                             </button>
                           )
                         })}
 
-                        {/* + Add New Button / Inline Input */}
+                        {/* + Add New Button / Inline Dual Inputs */}
                         {showAddColorInput ? (
-                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                            <input
-                              type="text"
-                              className="form-input"
-                              placeholder="Type color name..."
-                              value={newColorInput}
-                              onChange={e => setNewColorInput(e.target.value)}
-                              onKeyDown={e => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault()
-                                  handleAddCustomColor()
-                                }
-                              }}
-                              autoFocus
-                              style={{ fontSize: '12px', padding: '5px 10px', width: '150px', height: '32px' }}
-                            />
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-primary"
-                              onClick={handleAddCustomColor}
-                              style={{ padding: '5px 12px', fontSize: '12px', height: '32px' }}
-                            >
-                              Add
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-ghost"
-                              onClick={() => { setShowAddColorInput(false); setNewColorInput('') }}
-                              style={{ padding: '5px 8px', fontSize: '12px', height: '32px' }}
-                            >
-                              ✕
-                            </button>
+                          <div
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '8px',
+                              padding: '5px 10px',
+                              borderRadius: '8px',
+                              background: '#f8fafc',
+                              border: '1.5px solid #cbd5e1',
+                              boxShadow: '0 2px 6px rgba(0, 0, 0, 0.05)',
+                              flexWrap: 'wrap',
+                            }}
+                          >
+                            {/* 1. #Hex Code Input with Visual Swatch Picker */}
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                              <label
+                                style={{
+                                  fontSize: '11px',
+                                  fontWeight: 700,
+                                  color: '#475569',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                #Hex:
+                              </label>
+                              <input
+                                type="color"
+                                value={/^#[0-9A-Fa-f]{6}$/.test(newColorHex) ? newColorHex : '#111827'}
+                                onChange={e => setNewColorHex(e.target.value.toUpperCase())}
+                                title="Pick color swatch"
+                                style={{
+                                  width: '26px',
+                                  height: '28px',
+                                  padding: 0,
+                                  border: '1px solid #cbd5e1',
+                                  borderRadius: '4px',
+                                  cursor: 'pointer',
+                                  background: 'none',
+                                }}
+                              />
+                              <input
+                                type="text"
+                                className="form-input"
+                                placeholder="#Hex code"
+                                value={newColorHex}
+                                onChange={e => setNewColorHex(e.target.value)}
+                                onKeyDown={e => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault()
+                                    if (newColorHex.trim() && !newColorName.trim()) {
+                                      colorNameInputRef.current?.focus()
+                                    } else {
+                                      handleAddCustomColor()
+                                    }
+                                  }
+                                }}
+                                style={{
+                                  fontSize: '12px',
+                                  padding: '4px 8px',
+                                  width: '95px',
+                                  height: '28px',
+                                  fontFamily: 'monospace',
+                                  fontWeight: 600,
+                                }}
+                              />
+                            </div>
+
+                            {/* 2. Color Name Input */}
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                              <label
+                                style={{
+                                  fontSize: '11px',
+                                  fontWeight: 700,
+                                  color: '#475569',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                Name:
+                              </label>
+                              <input
+                                ref={colorNameInputRef}
+                                type="text"
+                                className="form-input"
+                                placeholder="Color name"
+                                value={newColorName}
+                                onChange={e => setNewColorName(e.target.value)}
+                                onKeyDown={e => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault()
+                                    handleAddCustomColor()
+                                  }
+                                }}
+                                autoFocus
+                                style={{
+                                  fontSize: '12px',
+                                  padding: '4px 8px',
+                                  width: '135px',
+                                  height: '28px',
+                                }}
+                              />
+                            </div>
+
+                            {/* Add & Cancel Buttons */}
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-primary"
+                                onClick={handleAddCustomColor}
+                                style={{ padding: '4px 10px', fontSize: '12px', height: '28px', whiteSpace: 'nowrap' }}
+                              >
+                                Add
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-ghost"
+                                onClick={() => {
+                                  setShowAddColorInput(false)
+                                  setNewColorHex('#111827')
+                                  setNewColorName('')
+                                }}
+                                style={{ padding: '4px 6px', fontSize: '12px', height: '28px', color: '#64748b' }}
+                                title="Cancel"
+                              >
+                                ✕
+                              </button>
+                            </div>
                           </div>
                         ) : (
                           <button
                             type="button"
-                            onClick={() => setShowAddColorInput(true)}
+                            onClick={() => {
+                              setNewColorHex('#111827')
+                              setNewColorName('')
+                              setShowAddColorInput(true)
+                            }}
                             style={{
                               fontSize: '12px',
                               padding: '6px 14px',
@@ -2070,7 +2277,22 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
                           fontWeight: 700,
                           color: '#10b981',
                         }}>
-                          <span>✓ {variantDraft.color}</span>
+                          {colorHexMap[variantDraft.color] && (
+                            <span
+                              style={{
+                                width: '10px',
+                                height: '10px',
+                                borderRadius: '50%',
+                                backgroundColor: colorHexMap[variantDraft.color],
+                                border: '1px solid rgba(0,0,0,0.15)',
+                                display: 'inline-block',
+                              }}
+                            />
+                          )}
+                          <span>
+                            ✓ {variantDraft.color}
+                            {colorHexMap[variantDraft.color] ? ` (${colorHexMap[variantDraft.color]})` : ''}
+                          </span>
                         </div>
                       )}
                     </div>
