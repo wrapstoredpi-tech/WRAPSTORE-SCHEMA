@@ -57,18 +57,18 @@ const IPAD_SERIES = [
 ]
 
 const SAMSUNG_MODELS = [
-  'Samsung Galaxy S25 Ultra', 'Samsung Galaxy S25+', 'Samsung Galaxy S25',
-  'Samsung Galaxy S24 Ultra', 'Samsung Galaxy S24+', 'Samsung Galaxy S24',
-  'Samsung Galaxy S23 Ultra', 'Samsung Galaxy S23+', 'Samsung Galaxy S23',
-  'Samsung Galaxy S22 Ultra', 'Samsung Galaxy S22+', 'Samsung Galaxy S22',
-  'Samsung Galaxy A55', 'Samsung Galaxy A35', 'Samsung Galaxy Z Fold6', 'Samsung Galaxy Z Flip6',
+  'Samsung Galaxy S24 Ultra',
+  'Samsung Galaxy S25 Ultra',
+  'Samsung Galaxy S26 Ultra',
+  'Samsung Galaxy Z Fold 7',
+  'Samsung Galaxy Z Fold 8',
+  'Samsung Galaxy Z Fold 8 Ultra',
 ]
 
 const SAMSUNG_SERIES = [
   { label: 'All Samsung', filter: () => SAMSUNG_MODELS },
-  { label: 'Galaxy S25 Series', filter: () => SAMSUNG_MODELS.filter(m => m.includes('S25')) },
-  { label: 'Galaxy S24 Series', filter: () => SAMSUNG_MODELS.filter(m => m.includes('S24')) },
-  { label: 'Galaxy S23 Series', filter: () => SAMSUNG_MODELS.filter(m => m.includes('S23')) },
+  { label: 'Galaxy S Series', filter: () => SAMSUNG_MODELS.filter(m => m.includes('Ultra') && !m.includes('Fold')) },
+  { label: 'Galaxy Fold Series', filter: () => SAMSUNG_MODELS.filter(m => m.includes('Fold')) },
 ]
 
 const DEFAULT_CATEGORIES = [
@@ -111,6 +111,20 @@ const parseModels = (val) => {
   if (!val) return []
   if (Array.isArray(val)) return val
   return String(val).split(',').map(s => s.trim()).filter(Boolean)
+}
+
+const isModelSelected = (modelName, currentModelVal) => {
+  const current = Array.isArray(currentModelVal) ? currentModelVal : parseModels(currentModelVal)
+  if (current.includes(modelName)) return true
+  if (modelName === 'iPhone Duo' && current.includes('Duo')) return true
+  if (modelName === 'Duo' && current.includes('iPhone Duo')) return true
+  if (modelName === 'Samsung Galaxy Z Fold 7' && (current.includes('Fold 7') || current.includes('Samsung Galaxy Fold 7') || current.includes('Samsung Fold 7'))) return true
+  if (modelName === 'Samsung Galaxy Z Fold 8' && (current.includes('Fold 8') || current.includes('Samsung Galaxy Fold 8') || current.includes('Samsung Fold 8'))) return true
+  if (modelName === 'Samsung Galaxy Z Fold 8 Ultra' && (current.includes('Fold 8 Ultra') || current.includes('Samsung Galaxy Fold 8 Ultra') || current.includes('Samsung Fold 8 Ultra'))) return true
+  if (modelName === 'Samsung Galaxy S24 Ultra' && (current.includes('Samsung S24 Ultra') || current.includes('S24 Ultra'))) return true
+  if (modelName === 'Samsung Galaxy S25 Ultra' && (current.includes('Samsung S25 Ultra') || current.includes('S25 Ultra'))) return true
+  if (modelName === 'Samsung Galaxy S26 Ultra' && (current.includes('Samsung S26 Ultra') || current.includes('S26 Ultra'))) return true
+  return false
 }
 
 const isValidUuid = (val) => typeof val === 'string' && /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(val)
@@ -938,9 +952,18 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
   // Model Selection Handlers (supports multiple models)
   const toggleModel = (m) => {
     const current = parseModels(variantDraft.model)
-    const isPresent = current.includes(m) || (m === 'iPhone Duo' && current.includes('Duo')) || (m === 'Duo' && current.includes('iPhone Duo'))
+    const isPresent = isModelSelected(m, current)
+    const aliases = [m]
+    if (m === 'iPhone Duo' || m === 'Duo') aliases.push('iPhone Duo', 'Duo')
+    if (m === 'Samsung Galaxy Z Fold 7') aliases.push('Fold 7', 'Samsung Galaxy Fold 7', 'Samsung Fold 7')
+    if (m === 'Samsung Galaxy Z Fold 8') aliases.push('Fold 8', 'Samsung Galaxy Fold 8', 'Samsung Fold 8')
+    if (m === 'Samsung Galaxy Z Fold 8 Ultra') aliases.push('Fold 8 Ultra', 'Samsung Galaxy Fold 8 Ultra', 'Samsung Fold 8 Ultra')
+    if (m === 'Samsung Galaxy S24 Ultra') aliases.push('Samsung S24 Ultra', 'S24 Ultra')
+    if (m === 'Samsung Galaxy S25 Ultra') aliases.push('Samsung S25 Ultra', 'S25 Ultra')
+    if (m === 'Samsung Galaxy S26 Ultra') aliases.push('Samsung S26 Ultra', 'S26 Ultra')
+
     const updated = isPresent
-      ? current.filter(x => x !== m && !(m === 'iPhone Duo' && x === 'Duo') && !(m === 'Duo' && x === 'iPhone Duo'))
+      ? current.filter(x => !aliases.includes(x))
       : [...current, m]
     const updatedStr = updated.join(', ')
     setVariantDraft(prev => ({ ...prev, model: updatedStr }))
@@ -950,9 +973,9 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
   const handleSeriesToggle = (filterFn) => {
     const current = parseModels(variantDraft.model)
     const modelsInSeries = typeof filterFn === 'function' ? filterFn() : []
-    const allSelected = modelsInSeries.length > 0 && modelsInSeries.every(m => current.includes(m) || (m === 'iPhone Duo' && current.includes('Duo')))
+    const allSelected = modelsInSeries.length > 0 && modelsInSeries.every(m => isModelSelected(m, current))
     const updated = allSelected
-      ? current.filter(m => !modelsInSeries.includes(m) && !(m === 'Duo' && modelsInSeries.includes('iPhone Duo')))
+      ? current.filter(m => !modelsInSeries.some(sm => isModelSelected(sm, [m])))
       : Array.from(new Set([...current, ...modelsInSeries]))
     const updatedStr = updated.join(', ')
     setVariantDraft(prev => ({ ...prev, model: updatedStr }))
@@ -2172,7 +2195,7 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
                       >
                         <option value="">+ Add model from dropdown...</option>
                         {modelOptions
-                          .filter(m => !parseModels(variantDraft.model).includes(m))
+                          .filter(m => !isModelSelected(m, variantDraft.model))
                           .map(m => (
                             <option key={m} value={m}>{m}</option>
                           ))}
@@ -2246,7 +2269,7 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
                                   }}
                                 >
                                   {(seriesOptions[activeSeriesIdx]?.filter() || []).length > 0 &&
-                                    (seriesOptions[activeSeriesIdx]?.filter() || []).every(m => parseModels(variantDraft.model).includes(m) || (m === 'iPhone Duo' && parseModels(variantDraft.model).includes('Duo')))
+                                    (seriesOptions[activeSeriesIdx]?.filter() || []).every(m => isModelSelected(m, variantDraft.model))
                                     ? 'Deselect series'
                                     : 'Select all in series'}
                                 </button>
@@ -2255,7 +2278,7 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
 
                             <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center', maxHeight: '130px', overflowY: 'auto' }}>
                               {(seriesOptions[activeSeriesIdx]?.filter() || modelOptions).map(m => {
-                                const isSelected = parseModels(variantDraft.model).includes(m) || (m === 'iPhone Duo' && parseModels(variantDraft.model).includes('Duo'))
+                                const isSelected = isModelSelected(m, variantDraft.model)
                                 const displayName = (m === 'iPhone Duo' || m === 'Duo') ? 'Duo' : m
                                 return (
                                   <button
