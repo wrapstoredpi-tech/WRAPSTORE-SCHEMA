@@ -49,7 +49,7 @@ const NavItem = ({ to, icon: Icon, label, badge, isCollapsed }) => {
 }
 
 const Sidebar = ({ isCollapsed = false, toggleSidebar }) => {
-  const { profile, signOut, isSuperAdmin } = useAuth()
+  const { profile, signOut, isSuperAdmin, isStoreManager } = useAuth()
   const navigate = useNavigate()
   const [pendingCount, setPendingCount] = useState(0)
 
@@ -77,11 +77,20 @@ const Sidebar = ({ isCollapsed = false, toggleSidebar }) => {
     navigate('/login')
   }
 
-  const initials = profile?.full_name
-    ? profile.full_name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2)
-    : profile?.email?.[0]?.toUpperCase() || 'U'
-
-  const roleLabel = profile?.role === 'super_admin' ? 'Super Admin' : 'Store Manager'
+  const hasAuthorizedProfile = Boolean(isStoreManager && profile)
+  const initials = hasAuthorizedProfile
+    ? (profile.full_name
+      ? profile.full_name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2)
+      : profile.email?.[0]?.toUpperCase() || '')
+    : ''
+  const displayName = hasAuthorizedProfile ? (profile.full_name || profile.email || '') : ''
+  const roleLabel = !hasAuthorizedProfile
+    ? ''
+    : profile.role === 'super_admin'
+      ? 'Super Admin'
+      : profile.role === 'store_manager'
+        ? 'Store Manager'
+        : ''
 
   return (
     <aside className={`sidebar ${isCollapsed ? 'collapsed' : ''}`}>
@@ -175,13 +184,13 @@ const Sidebar = ({ isCollapsed = false, toggleSidebar }) => {
       {/* User Footer */}
       <div className="sidebar-footer">
         <div className="sidebar-user" style={{ justifyContent: isCollapsed ? 'center' : 'flex-start', flexDirection: isCollapsed ? 'column' : 'row', gap: isCollapsed ? '6px' : '10px' }}>
-          <div className="sidebar-avatar" title={profile?.full_name || 'Admin'}>{initials}</div>
-          {!isCollapsed && (
+          <div className="sidebar-avatar" title={displayName}>{initials}</div>
+          {!isCollapsed && hasAuthorizedProfile && (
             <div className="sidebar-user-info">
               <div className="sidebar-user-name">
-                {profile?.full_name || profile?.email || 'Admin User'}
+                {displayName}
               </div>
-              <div className="sidebar-user-role">{roleLabel}</div>
+              {roleLabel && <div className="sidebar-user-role">{roleLabel}</div>}
             </div>
           )}
           {!isCollapsed ? (

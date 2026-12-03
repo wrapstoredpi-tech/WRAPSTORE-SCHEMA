@@ -1,7 +1,7 @@
-import React, { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import React, { useEffect, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { Eye, EyeOff, AlertCircle, LogIn } from 'lucide-react'
-import { useAuth } from '../contexts/AuthContext'
+import { UNAUTHORIZED_POS_MESSAGE, useAuth } from '../contexts/AuthContext'
 import logo from '../assets/logo.png'
 
 const Login = () => {
@@ -10,23 +10,33 @@ const Login = () => {
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
-  const { signIn } = useAuth()
+  const { signIn, user, loading: authLoading, isStoreManager } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
+
+  useEffect(() => {
+    if (location.state?.unauthorized || (!authLoading && user && !isStoreManager)) {
+      setError(UNAUTHORIZED_POS_MESSAGE)
+    }
+  }, [location.state, authLoading, user, isStoreManager])
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
     setLoading(true)
 
-    const { error: signInError } = await signIn(email, password)
-    if (signInError) {
-      setError(signInError.message === 'Invalid login credentials'
-        ? 'Invalid email or password. Please try again.'
-        : signInError.message)
-    } else {
-      navigate('/dashboard')
+    try {
+      const { error: signInError } = await signIn(email, password)
+      if (signInError) {
+        setError(signInError.message === 'Invalid login credentials'
+          ? 'Invalid email or password. Please try again.'
+          : signInError.message)
+      } else {
+        navigate('/dashboard')
+      }
+    } finally {
+      setLoading(false)
     }
-    setLoading(false)
   }
 
   return (

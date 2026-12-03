@@ -13,6 +13,7 @@ import { useAuth } from '../contexts/AuthContext'
 import { updateCombosAfterProductStockChange } from '../lib/comboSync'
 import { printInvoicePDF } from '../lib/invoicePdf'
 import ProductImageHover from '../components/common/ProductImageHover'
+import { cancelAndRefundOnlineOrderFromPos } from '../lib/onlineOrderApi'
 
 const INR = (v) => '₹' + Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const INR_SHORT = (v) => '₹' + Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })
@@ -80,7 +81,7 @@ const STATUS_TRANSITIONS = {
   PROCESSING:       ['PACKED', 'CANCELLED'],
   PACKED:           ['SHIPPED', 'CANCELLED'],
   READY_FOR_PICKUP: ['SHIPPED', 'CANCELLED'],
-  SHIPPED:          ['DELIVERED', 'CANCELLED'],
+  SHIPPED:          ['DELIVERED'],
   DELIVERED:        ['RETURNED'],
   CANCELLED:        [],
   RETURNED:         [],
@@ -775,54 +776,48 @@ const OnlineOrders = () => {
     }
   }
 
-  // Cancel confirmation handler
+  // Cancel confirmation handler (routes paid orders strictly through verified Website Razorpay API)
   const handleConfirmCancel = async () => {
     if (!cancelModalOrder) return
     const reason = cancelReasonInput.trim() || 'Cancelled by staff'
+    const targetOrder = cancelModalOrder
 
     setCancelSaving(true)
     try {
-      const { data: retRes, error: retErr } = await supabase.rpc('return_combo', {
-        p_reference: cancelModalOrder.order_number,
-        p_performed_by: isValidUuid(user?.id) ? user.id : null,
+      const result = await cancelAndRefundOnlineOrderFromPos({
+        order: targetOrder,
+        reason,
+        initiateRefund: targetOrder.payment_status === 'PAID',
+        supabaseClient: supabase,
       })
 
-      if (retErr || !retRes?.success) {
-        console.warn('return_combo notice / fallback on cancel:', retErr?.message || retRes?.error)
-      }
-
-      const isPaid = cancelModalOrder.payment_status === 'PAID'
-      const updatePayload = {
-        order_status: 'CANCELLED',
-        cancelled_reason: reason,
-        refund_status: isPaid ? 'PROCESSED' : 'NONE',
-        payment_status: isPaid ? 'REFUNDED' : cancelModalOrder.payment_status,
-      }
-
-      let { error: ordErr } = await supabase
-        .from('online_orders')
-        .update(updatePayload)
-        .eq('id', cancelModalOrder.id)
-
-      if (ordErr && (ordErr.message?.includes('column') || ordErr.code === '42703')) {
-        const minimalPayload = {
-          order_status: 'CANCELLED',
-          notes: (cancelModalOrder.notes ? cancelModalOrder.notes + ' · ' : '') + `Cancelled: ${reason}`,
-          payment_status: isPaid ? 'REFUNDED' : cancelModalOrder.payment_status,
+      if (!result.success) {
+        if (result.partialCancelOrder) {
+          setOrders(prev => prev.map(o => o.id === targetOrder.id ? { ...o, ...result.partialCancelOrder } : o))
+          setSelectedOrder(prev => prev?.id === targetOrder.id ? { ...prev, ...result.partialCancelOrder } : prev)
         }
-        const res = await supabase.from('online_orders').update(minimalPayload).eq('id', cancelModalOrder.id)
-        ordErr = res.error
+        toast.error(result.error || 'Cancellation failed.')
+        return
       }
 
-      if (ordErr) throw ordErr
-
-      toast.success(`Order ${cancelModalOrder.order_number} CANCELLED. Inventory restocked.`)
-      setOrders(prev => prev.map(o => o.id === cancelModalOrder.id ? {
-        ...o,
+      const updatedOrder = result.order || {
+        ...targetOrder,
         order_status: 'CANCELLED',
-        payment_status: isPaid ? 'REFUNDED' : o.payment_status,
         cancelled_reason: reason,
-      } : o))
+      }
+
+      setOrders(prev => prev.map(o => o.id === targetOrder.id ? { ...o, ...updatedOrder } : o))
+      setSelectedOrder(prev => prev?.id === targetOrder.id ? { ...prev, ...updatedOrder } : prev)
+
+      if (result.refund?.refundId) {
+        toast.success(
+          `Order #${targetOrder.order_number} cancelled & Razorpay refund ${result.refund.refundId} is ${result.refund.refundStatus}.`
+        )
+      } else {
+        toast.success(
+          `Order #${targetOrder.order_number} cancelled${result.stockRestored ? ' and inventory restocked.' : '.'}`
+        )
+      }
       setCancelModalOrder(null)
     } catch (err) {
       toast.error('Cancellation failed: ' + err.message)
@@ -2433,6 +2428,19 @@ const OnlineOrders = () => {
                   </button>
                 )
               })}
+              {selectedOrder.order_status === 'CANCELLED' &&
+                selectedOrder.payment_status === 'PAID' &&
+                ['NONE', 'FAILED', ''].includes(String(selectedOrder.refund_status || 'NONE').toUpperCase()) && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    onClick={() => setCancelModalOrder(selectedOrder)}
+                    style={{ fontSize: 12 }}
+                  >
+                    <RotateCcw size={12} />
+                    Initiate Razorpay Refund
+                  </button>
+                )}
             </div>
           </div>
         )}
@@ -2515,7 +2523,15 @@ const OnlineOrders = () => {
             </div>
             <div className="modal-body space-y-4">
               <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                Cancelling this order will automatically <strong>release stock back to inventory</strong>, record an inventory return audit movement, and mark the Razorpay refund status.
+                {cancelModalOrder.payment_status === 'PAID' ? (
+                  <>
+                    Paid order cancellation &amp; refund must be confirmed via the <strong>WRAP-WEB Razorpay server API</strong>. Stock is restored once atomically, and refund status updates strictly from verified Razorpay gateway responses.
+                  </>
+                ) : (
+                  <>
+                    Cancelling an unpaid pending order safely closes the checkout without modifying product inventory or calling Razorpay.
+                  </>
+                )}
               </p>
               <div className="form-group">
                 <label className="form-label">Cancellation Reason <span className="required">*</span></label>

@@ -1,11 +1,12 @@
 /**
  * Utility functions to synchronize combo allotted_qty based on available product inventory.
- * A combo's available quantity (allotted_qty) is determined by the minimum available stock
- * among all products included in the combo:
- *   allotted_qty = Math.min(...constituent_products.map(p => p.current_stock))
+ * A combo's available quantity (allotted_qty) is determined by:
+ *   MIN(FLOOR(Component Current Stock / Quantity Per Combo))
+ * aggregating duplicate component product IDs.
  */
 
 import { supabase } from './supabase.js'
+import { calculateComboAvailability } from './inventoryUtils.js'
 
 const isValidUuid = (val) => typeof val === 'string' && /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(val)
 
@@ -49,10 +50,10 @@ export async function reconcileCombosWithLiveStock(customSupabase = supabase) {
 
     if (productIds.size === 0) return combosToProcess
 
-    // 3. Fetch latest current_stock for these products
+    // 3. Fetch latest current_stock and status for these products
     const { data: products, error: prodErr } = await customSupabase
       .from('products')
-      .select('id, current_stock')
+      .select('id, current_stock, is_active, approval_status')
       .in('id', Array.from(productIds))
 
     if (prodErr || !products) {
@@ -60,9 +61,9 @@ export async function reconcileCombosWithLiveStock(customSupabase = supabase) {
       return combosToProcess
     }
 
-    const stockMap = {}
+    const prodMap = new Map()
     products.forEach(p => {
-      stockMap[p.id] = Math.max(0, Number(p.current_stock) || 0)
+      prodMap.set(p.id, p)
     })
 
     // 4. Check each combo and update allotted_qty if discrepancy exists
@@ -75,12 +76,8 @@ export async function reconcileCombosWithLiveStock(customSupabase = supabase) {
         continue
       }
 
-      // Compute min stock across all items in combo
-      const itemStocks = items.map(it => {
-        const stock = stockMap[it.product_id] !== undefined ? stockMap[it.product_id] : 0
-        return stock
-      })
-      const calculatedAllottedQty = Math.max(0, Math.min(...itemStocks))
+      // Compute combo availability: MIN(FLOOR(current_stock / qty_per_combo))
+      const { availableCombos: calculatedAllottedQty } = calculateComboAvailability(items, prodMap)
 
       let needsUpdate = false
       const updatedItems = items.map(it => {
@@ -171,23 +168,22 @@ export async function updateCombosAfterProductStockChange(affectedProductIds = [
       })
     })
 
-    // Fetch current stocks for all products in affected combos
+    // Fetch current stocks and status for all products in affected combos
     const { data: freshProducts } = await customSupabase
       .from('products')
-      .select('id, current_stock')
+      .select('id, current_stock, is_active, approval_status')
       .in('id', Array.from(allProdIdsInAffected))
 
-    const stockMap = {}
+    const prodMap = new Map()
     ;(freshProducts || []).forEach(p => {
-      stockMap[p.id] = Math.max(0, Number(p.current_stock) || 0)
+      prodMap.set(p.id, p)
     })
 
     for (const combo of affectedCombos) {
       const items = Array.isArray(combo.items) ? combo.items : (typeof combo.items === 'string' ? JSON.parse(combo.items || '[]') : [])
       if (items.length === 0) continue
 
-      const itemStocks = items.map(it => stockMap[it.product_id] !== undefined ? stockMap[it.product_id] : 0)
-      const newAllotted = Math.max(0, Math.min(...itemStocks))
+      const { availableCombos: newAllotted } = calculateComboAvailability(items, prodMap)
 
       const updatedItems = items.map(it => ({
         ...it,
@@ -222,8 +218,7 @@ export async function updateCombosAfterProductStockChange(affectedProductIds = [
         const matching = affectedCombos.find(ac => ac.id === c.id)
         if (matching) {
           const items = Array.isArray(c.items) ? c.items : []
-          const itemStocks = items.map(it => stockMap[it.product_id] !== undefined ? stockMap[it.product_id] : 0)
-          const newAllotted = itemStocks.length > 0 ? Math.max(0, Math.min(...itemStocks)) : 0
+          const { availableCombos: newAllotted } = items.length > 0 ? calculateComboAvailability(items, prodMap) : { availableCombos: 0 }
           return {
             ...c,
             items: items.map(it => ({ ...it, allotted_qty: newAllotted })),

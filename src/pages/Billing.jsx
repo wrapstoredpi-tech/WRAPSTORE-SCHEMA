@@ -12,6 +12,14 @@ import { downloadInvoicePDF, printInvoicePDF, getInvoicePDFBlob } from '../lib/i
 import ProductImageHover from '../components/common/ProductImageHover'
 import { getFormattedProductName } from '../lib/productUtils'
 import { updateCombosAfterProductStockChange } from '../lib/comboSync'
+import { deductAccessoryStock } from '../lib/inventoryUtils'
+import {
+  computeBillTotals,
+  generateInvoiceNumber,
+  buildInvoiceItemsPayload,
+  validateCartStock,
+  finalizePosInvoiceAtomic,
+} from '../lib/billingUtils'
 
 // ---- Helpers ----
 const isValidUuid = (val) => typeof val === 'string' && /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(val)
@@ -49,35 +57,7 @@ const PAYMENT_METHODS = [
   { id: 'Other', label: 'Other', icon: ShoppingBag },
 ]
 
-const computeTotals = (cartItems, discountPct, manualDiscountAmt = 0) => {
-  let subtotal = 0
-  let totalGst = 0
-
-  cartItems.forEach(item => {
-    const lineSubtotal = item.selling_price * item.qty
-    const discAmt = lineSubtotal * (item.discount_percentage / 100)
-    const taxable = lineSubtotal - discAmt
-    const gst = taxable * (item.gst_percentage / 100)
-    subtotal += lineSubtotal
-    totalGst += gst
-  })
-
-  const pctDiscountAmt = subtotal * (discountPct / 100)
-  const manualAmt = Math.max(0, Number(manualDiscountAmt) || 0)
-  const totalDiscountAmt = pctDiscountAmt + manualAmt
-  const taxableAmount = Math.max(0, subtotal - totalDiscountAmt)
-  const grandTotal = Math.max(0, taxableAmount + totalGst)
-
-  return {
-    subtotal: Math.round(subtotal * 100) / 100,
-    pctDiscountAmt: Math.round(pctDiscountAmt * 100) / 100,
-    manualDiscountAmt: Math.round(manualAmt * 100) / 100,
-    discountAmount: Math.round(totalDiscountAmt * 100) / 100,
-    taxableAmount: Math.round(taxableAmount * 100) / 100,
-    gstAmount: Math.round(totalGst * 100) / 100,
-    grandTotal: Math.round(grandTotal * 100) / 100,
-  }
-}
+const computeTotals = computeBillTotals
 
 // ---- Product Search ----
 const ProductSearch = ({ onAddToCart }) => {
@@ -678,7 +658,7 @@ const Billing = () => {
           const affectedItem = cartRef.current.find(i => i.id === updated.id)
           if (!affectedItem) return
 
-          const available = updated.current_stock - (updated.reserved_stock || 0)
+          const available = Math.max(0, Number(updated.current_stock) || 0)
 
           if (available < affectedItem.qty) {
             toast(
@@ -776,6 +756,8 @@ const Billing = () => {
   }
 
   const handleCompleteSale = async () => {
+    if (submitting) return
+
     // Validations
     if (cart.length === 0) { toast.error('Add at least one product to the cart.'); return }
     if (!customerName.trim()) { toast.error('Customer name is required.'); return }
@@ -796,53 +778,7 @@ const Billing = () => {
 
     try {
       // ---- STEP 1: Validate stock for each cart item ----
-      const stockCheckErrors = []
-      for (const item of cart) {
-        if (item.isCombo) {
-          // For combo, check underlying items respecting qty_per_combo and reserved_stock
-          if (item.combo_items && item.combo_items.length > 0) {
-            for (const ci of item.combo_items) {
-              if (ci.product_id && isValidUuid(ci.product_id)) {
-                const qtyPer = Math.max(1, Number(ci.qty_per_combo || ci.unit_quantity || 1) || 1)
-                const reqQty = qtyPer * item.qty
-                const { data: freshProduct } = await supabase
-                  .from('products')
-                  .select('current_stock, reserved_stock, name, product_id')
-                  .eq('id', ci.product_id)
-                  .single()
-
-                const avail = Math.max(0, (freshProduct?.current_stock || 0) - (freshProduct?.reserved_stock || 0))
-                if (!freshProduct || avail < reqQty) {
-                  stockCheckErrors.push({
-                    name: `${item.name} (${ci.product_name || freshProduct?.name})`,
-                    requested: reqQty,
-                    available: avail,
-                  })
-                }
-              }
-            }
-          }
-          continue
-        }
-
-        if (item.isAccessory) {
-          continue
-        }
-
-        const { data: freshProduct } = await supabase
-          .from('products')
-          .select('current_stock, name, product_id')
-          .eq('id', item.id)
-          .single()
-
-        if (!freshProduct || freshProduct.current_stock < item.qty) {
-          stockCheckErrors.push({
-            name: item.name,
-            requested: item.qty,
-            available: freshProduct?.current_stock ?? 0,
-          })
-        }
-      }
+      const stockCheckErrors = await validateCartStock(supabase, cart)
 
       if (stockCheckErrors.length > 0) {
         setStockErrors(stockCheckErrors)
@@ -879,253 +815,51 @@ const Billing = () => {
         customerId = newCustomer.id
       }
 
-      // ---- STEP 3: Create Invoice ----
-      const invoiceNum = `WS-INV-${Date.now().toString().slice(-6)}${Math.floor(10 + Math.random() * 90)}`
-      const { data: invoice, error: invErr } = await supabase
-        .from('invoices')
-        .insert({
-          invoice_number: invoiceNum,
-          customer_id: customerId,
-          customer_name: customerName.trim(),
-          customer_phone: cleanPhone,
-          subtotal: totals.subtotal,
-          discount_amount: totals.discountAmount,
-          taxable_amount: totals.taxableAmount,
-          gst_amount: totals.gstAmount,
-          grand_total: totals.grandTotal,
-          payment_method: paymentMethod,
-          payment_status: 'PAID',
-          notes: notes.trim() || null,
-          created_by: isValidUuid(user?.id) ? user.id : null,
-          sale_channel: 'POS',
-          channel: 'offline',
-          order_status: 'confirmed',
-        })
-        .select()
-        .single()
-
-      if (invErr) throw invErr
-
-      // ---- STEP 4: Create Invoice Items ----
-      const invoiceItemsPayload = cart.map(item => {
-        const lineSubtotal = item.selling_price * item.qty
-        const discAmt = lineSubtotal * (item.discount_percentage / 100)
-        const taxable = lineSubtotal - discAmt
-        const gst = taxable * (item.gst_percentage / 100)
-        const lineTotal = Math.round((taxable + gst) * 100) / 100
-        const supported = getSupportedModels(item)
-        const chosenModel = item.billed_model || (supported.length === 1 ? supported[0] : (item.mobile_model || null))
-
-        return {
-          invoice_id: invoice.id,
-          product_id: item.isCombo || item.isAccessory ? null : (isValidUuid(item.id) ? item.id : null),
-          product_id_code: item.product_id,
-          product_name: item.name,
-          product_type: item.product_type || (item.isCombo ? 'combo' : 'general'),
-          mobile_brand: item.mobile_brand || null,
-          mobile_model: item.mobile_model || null,
-          billed_model: chosenModel,
-          quantity: item.qty,
-          unit_price: item.selling_price,
-          discount_pct: item.discount_percentage || 0,
-          gst_pct: item.gst_percentage || 0,
-          line_total: lineTotal,
-        }
+      // ---- STEP 3: Try atomic DB finalization (invoice + items + payment + stock + movements) ----
+      const invoiceNum = generateInvoiceNumber()
+      const atomicRes = await finalizePosInvoiceAtomic({
+        supabaseClient: supabase,
+        invoiceNumber: invoiceNum,
+        customerId,
+        customerName: customerName.trim(),
+        customerPhone: cleanPhone,
+        totals,
+        paymentMethod,
+        notes: notes.trim() || null,
+        performedBy: user?.id || null,
+        cart,
+        getSupportedModelsFn: getSupportedModels,
       })
 
-      let { error: itemsErr } = await supabase
-        .from('invoice_items')
-        .insert(invoiceItemsPayload)
-
-      if (itemsErr) {
-        if (itemsErr.message?.includes('billed_model') || itemsErr.code === '42703' || itemsErr.details?.includes('billed_model')) {
-          console.warn('billed_model column not found on invoice_items, inserting fallback without it:', itemsErr)
-          const fallbackPayload = invoiceItemsPayload.map(({ billed_model, ...rest }) => rest)
-          const { error: fallbackErr } = await supabase.from('invoice_items').insert(fallbackPayload)
-          if (fallbackErr) throw fallbackErr
-        } else {
-          throw itemsErr
+      if (!atomicRes.success) {
+        if (Array.isArray(atomicRes.stockErrors) && atomicRes.stockErrors.length > 0) {
+          setStockErrors(atomicRes.stockErrors)
         }
+        toast.error(atomicRes.error || 'Sale aborted — please review cart quantities.')
+        setSubmitting(false)
+        return
       }
 
-      // ---- STEP 4b: Update Customer Totals (ONLY AFTER INVOICE & ITEMS SUCCEED) ----
-      if (customerId) {
-        const { data: custInvoices } = await supabase
-          .from('invoices')
-          .select('grand_total, created_at')
-          .eq('customer_id', customerId)
-
-        const invList = custInvoices || []
-        const exactOrders = invList.length
-        const exactSpent = invList.reduce((s, inv) => s + Number(inv.grand_total || 0), 0)
-        const sortedInvs = [...invList].sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
-        const exactLastPurchase = sortedInvs[0]?.created_at || new Date().toISOString()
-
-        await supabase.from('customers').update({
-          name: customerName.trim(),
-          total_orders: exactOrders,
-          total_spent: exactSpent,
-          last_purchase_at: exactLastPurchase,
-        }).eq('id', customerId)
-      }
-
-      // ── STEP 5: Atomic stock deduction via DB RPC (race-condition safe) ──
-      const stockDeductErrors = []
-      const affectedProductIds = new Set()
-
-      for (const item of cart) {
-        if (item.isCombo) {
-          // Atomic combo sale: locks constituent rows in ID order, re-checks availability, deducts, and logs
-          const { data: sellRes, error: sellErr } = await supabase.rpc('sell_combo', {
-            p_combo_id: item.id,
-            p_qty: item.qty,
-            p_channel: 'POS',
-            p_reference: invoice.id,
-            p_performed_by: isValidUuid(user?.id) ? user.id : null,
-          })
-
-          if (sellErr || !sellRes?.success) {
-            // Graceful fallback if sell_combo RPC is missing or fails on channel constraint
-            const isFallbackNeeded =
-              sellErr?.message?.includes('schema cache') ||
-              sellErr?.message?.includes('Could not find the function') ||
-              sellErr?.message?.includes('inventory_movements_channel_check')
-
-            if (isFallbackNeeded && item.combo_items && item.combo_items.length > 0) {
-              console.warn('sell_combo failed or missing; using direct stock deduction fallback:', sellErr?.message)
-              for (const ci of item.combo_items) {
-                if (ci.product_id && isValidUuid(ci.product_id)) {
-                  affectedProductIds.add(ci.product_id)
-                  const qtyPer = Math.max(1, Number(ci.qty_per_combo || ci.unit_quantity || 1) || 1)
-                  const qtyToDeduct = qtyPer * item.qty
-                  const { data: curP } = await supabase.from('products').select('current_stock').eq('id', ci.product_id).single()
-                  if (curP) {
-                    const newStock = Math.max(0, (curP.current_stock || 0) - qtyToDeduct)
-                    await supabase.from('products').update({ current_stock: newStock }).eq('id', ci.product_id)
-                    await supabase.from('inventory_movements').insert({
-                      product_id: ci.product_id,
-                      movement_type: 'SALE',
-                      quantity: qtyToDeduct,
-                      previous_stock: curP.current_stock,
-                      new_stock: newStock,
-                      reason: `POS Sale: Combo ${item.product_id || item.combo_code || item.name}`,
-                      reference_id: invoice.id,
-                      performed_by: isValidUuid(user?.id) ? user.id : null,
-                    })
-                  }
-                }
-              }
-              continue
-            }
-
-            const errMsg = sellRes?.error || sellErr?.message || `Failed to deduct stock for combo "${item.name}"`
-            stockDeductErrors.push(errMsg)
-            console.error('Combo sell_combo failed:', errMsg)
-            throw new Error(errMsg)
-          }
-
-          if (Array.isArray(sellRes.items)) {
-            sellRes.items.forEach(it => affectedProductIds.add(it.product_id))
-          }
-          continue
-        }
-
-        if (item.isAccessory) {
-          try {
-            const { data: v } = await supabase.from('accessory_variants').select('quantity').eq('id', item.id).single()
-            if (v) {
-              const newQ = Math.max(0, (v.quantity || 0) - item.qty)
-              await supabase.from('accessory_variants').update({ quantity: newQ }).eq('id', item.id)
-            }
-          } catch (e) {}
-          continue
-        }
-
-        if (isValidUuid(item.id)) {
-          affectedProductIds.add(item.id)
-        }
-
-        const { data: rpcResult, error: rpcErr } = await supabase.rpc('deduct_stock', {
-          p_product_id:   item.id,
-          p_quantity:     item.qty,
-          p_channel:      'POS',
-          p_reference_id: invoice.id,
-          p_performed_by: isValidUuid(user?.id) ? user.id : null,
-        })
-
-        if (rpcErr) {
-          stockDeductErrors.push({ name: item.name, error: rpcErr.message })
-          continue
-        }
-
-        if (!rpcResult?.success) {
-          stockDeductErrors.push({
-            name: item.name,
-            requested: item.qty,
-            available: rpcResult?.available ?? 0,
-            error: rpcResult?.error || 'Insufficient stock',
-          })
-        }
-      }
-
-      // Synchronize combo allotted_qty for any combos containing products sold in this sale
-      if (affectedProductIds.size > 0) {
+      if (atomicRes.affectedProductIds.length > 0) {
         try {
-          await updateCombosAfterProductStockChange(Array.from(affectedProductIds), supabase)
+          await updateCombosAfterProductStockChange(atomicRes.affectedProductIds, supabase)
         } catch (comboErr) {
           console.warn('Notice updating combo stock after sale:', comboErr)
         }
       }
 
-      if (stockDeductErrors.length > 0) {
-        // Stock changed between validation and deduction (online order race)
-        // Surface the error — invoice was created so mark as cancelled
-        await supabase.from('invoices').update({ payment_status: 'CANCELLED' }).eq('id', invoice.id)
-        setStockErrors(stockDeductErrors.map(e => ({
-          name: e.name,
-          requested: e.requested ?? 0,
-          available: e.available ?? 0,
-        })))
-        toast.error('⚠ Stock changed by an online order! Sale aborted — please review cart quantities.')
-        setSubmitting(false)
-        return
-      }
-
-      // ---- STEP 6: Record Payment ----
-      await supabase.from('payments').insert({
-        invoice_id: invoice.id,
-        amount: totals.grandTotal,
-        payment_method: paymentMethod,
-        reference: null,
-      })
-
-      // ---- STEP 7: Generate PDF & upload ----
-      let uploadedPdfUrl = null
-      try {
-        const pdfBlob = await getInvoicePDFBlob({
-          invoice,
-          items: invoiceItemsPayload,
-          store,
-          logoUrl: store?.logo_url || null,
-        })
-        const pdfPath = `invoices/${invoice.invoice_number}.pdf`
-        const { data: uploadData } = await supabase.storage.from('invoices').upload(pdfPath, pdfBlob, { contentType: 'application/pdf', upsert: true })
-        if (uploadData) {
-          const { data: { publicUrl } } = supabase.storage.from('invoices').getPublicUrl(pdfPath)
-          uploadedPdfUrl = publicUrl
-          invoice.pdf_url = publicUrl
-          await supabase.from('invoices').update({ pdf_url: publicUrl }).eq('id', invoice.id)
-        }
-      } catch (pdfErr) {
-        console.warn('PDF upload failed (non-fatal):', pdfErr)
-      }
-
-      toast.success(`Invoice ${invoice.invoice_number} created!`)
-
       setSuccessData({
-        invoice,
-        items: invoiceItemsPayload,
+        invoice: atomicRes.invoice,
+        items: cart.map(c => ({ ...c })),
+        customer: { name: customerName.trim(), phone: cleanPhone },
       })
+      toast.success(`Invoice ${atomicRes.invoice?.invoice_number || invoiceNum} generated!`)
+      setCart([])
+      setCustomerName('')
+      setCustomerPhone('')
+      setNotes('')
+      setSubmitting(false)
+      return
     } catch (err) {
       toast.error(err.message || 'Failed to complete sale. Please try again.')
     } finally {

@@ -153,19 +153,28 @@ const ProductApproval = () => {
       const prodObj = targetProd || getLocalProducts().find(p => p.id === productId)
 
       if (prodObj && Number(prodObj.current_stock) > 0) {
-        const movementPayload = {
-          product_id: productId,
-          movement_type: 'INITIAL_STOCK',
-          quantity: Number(prodObj.current_stock),
-          previous_stock: 0,
-          new_stock: Number(prodObj.current_stock),
-          reason: 'Initial stock on product approval',
-        }
-        if (validApprovedBy) movementPayload.performed_by = validApprovedBy
-        const movementRes = await supabase.from('inventory_movements').insert(movementPayload)
-        if (movementRes.error && movementPayload.performed_by) {
-          delete movementPayload.performed_by
-          await supabase.from('inventory_movements').insert(movementPayload)
+        const { data: existingInit } = await supabase
+          .from('inventory_movements')
+          .select('id')
+          .eq('product_id', productId)
+          .eq('movement_type', 'INITIAL_STOCK')
+          .limit(1)
+
+        if (!existingInit || existingInit.length === 0) {
+          const movementPayload = {
+            product_id: productId,
+            movement_type: 'INITIAL_STOCK',
+            quantity: Number(prodObj.current_stock),
+            previous_stock: 0,
+            new_stock: Number(prodObj.current_stock),
+            reason: 'Initial stock on product approval',
+          }
+          if (validApprovedBy) movementPayload.performed_by = validApprovedBy
+          const movementRes = await supabase.from('inventory_movements').insert(movementPayload)
+          if (movementRes.error && movementPayload.performed_by) {
+            delete movementPayload.performed_by
+            await supabase.from('inventory_movements').insert(movementPayload)
+          }
         }
       }
     } catch (invErr) {

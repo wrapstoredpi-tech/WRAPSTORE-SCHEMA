@@ -23,8 +23,8 @@ import Reports from './pages/Reports'
 import OnlineOrders from './pages/OnlineOrders'
 import OnlineSales from './pages/OnlineSales'
 
-const ProtectedRoute = ({ children, requireSuperAdmin = false }) => {
-  const { user, loading, isSuperAdmin } = useAuth()
+export const ProtectedRoute = ({ children, requireSuperAdmin = false }) => {
+  const { user, loading, isSuperAdmin, isStoreManager } = useAuth()
 
   if (loading) {
     return (
@@ -34,8 +34,14 @@ const ProtectedRoute = ({ children, requireSuperAdmin = false }) => {
     )
   }
 
-  if (!user) {
-    return <Navigate to="/login" replace />
+  if (!user || !isStoreManager) {
+    return (
+      <Navigate
+        to="/login"
+        state={user ? { unauthorized: true } : undefined}
+        replace
+      />
+    )
   }
 
   if (requireSuperAdmin && !isSuperAdmin) {
@@ -45,8 +51,8 @@ const ProtectedRoute = ({ children, requireSuperAdmin = false }) => {
   return children
 }
 
-const PublicOnlyRoute = ({ children }) => {
-  const { user, loading } = useAuth()
+export const PublicOnlyRoute = ({ children }) => {
+  const { user, loading, isStoreManager } = useAuth()
 
   if (loading) {
     return (
@@ -56,7 +62,7 @@ const PublicOnlyRoute = ({ children }) => {
     )
   }
 
-  if (user) {
+  if (user && isStoreManager) {
     return <Navigate to="/dashboard" replace />
   }
 

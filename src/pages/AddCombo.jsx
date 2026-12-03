@@ -11,6 +11,7 @@ import { useAuth } from '../contexts/AuthContext'
 import { fetchMergedCategories } from '../lib/categoryStorage'
 import ProductImageHover from '../components/common/ProductImageHover'
 import { compressImage, uploadToStorageWithRetry } from '../lib/imageUtils'
+import { aggregateComboComponents, calculateComboAvailability } from '../lib/inventoryUtils'
 
 const isValidUuid = (val) => typeof val === 'string' && /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(val)
 const generateUUID = () => {
@@ -99,28 +100,11 @@ const AddCombo = () => {
         const formatted = rawCombos.map(c => {
           const itemsList = Array.isArray(c.items) ? c.items : (typeof c.items === 'string' ? JSON.parse(c.items || '[]') : [])
           
-          let minCombos = itemsList.length > 0 ? Infinity : 0
-          let limitingName = null
-          let limitingId = null
-
-          for (const it of itemsList) {
-            const p = prodMap.get(it.product_id)
-            const qtyPer = Number(it.qty_per_combo || it.unit_quantity || 1) || 1
-            if (!p || !p.is_active || p.approval_status !== 'APPROVED') {
-              minCombos = 0
-              limitingName = it.product_name || 'Unavailable item'
-              limitingId = it.product_id
-              break
-            }
-            const avail = Math.max(0, (Number(p.current_stock) || 0) - (Number(p.reserved_stock) || 0))
-            const possible = Math.floor(avail / qtyPer)
-            if (possible < minCombos) {
-              minCombos = possible
-              limitingName = p.name
-              limitingId = p.id
-            }
-          }
-          if (minCombos === Infinity) minCombos = 0
+          const {
+            availableCombos: minCombos,
+            limitingProductName: limitingName,
+            limitingProductId: limitingId,
+          } = calculateComboAvailability(itemsList, prodMap)
 
           return {
             ...c,
@@ -457,33 +441,24 @@ const AddCombo = () => {
   const stockBreakdown = useMemo(() => {
     if (selectedItems.length === 0) return { items: [], minCombos: 0, limitingId: null, totalRegular: 0 }
 
-    let minCombos = Infinity
-    let limitingId = null
+    const aggregated = aggregateComboComponents(selectedItems)
+    const { availableCombos: minCombos, limitingProductId: limitingId } = calculateComboAvailability(aggregated)
 
-    const items = selectedItems.map(item => {
+    const items = aggregated.map(item => {
       const stock = Math.max(0, Number(item.product.current_stock) || 0)
-      const reserved = Math.max(0, Number(item.product.reserved_stock) || 0)
-      const available = Math.max(0, stock - reserved)
       const qtyPer = Math.max(1, Number(item.qty_per_combo) || 1)
-      const possibleCombos = Math.floor(available / qtyPer)
-
-      if (possibleCombos < minCombos) {
-        minCombos = possibleCombos
-        limitingId = item.product.id
-      }
+      const possibleCombos = Math.floor(stock / qtyPer)
 
       return {
         product: item.product,
         stock,
-        reserved,
-        available,
+        reserved: 0,
+        available: stock,
         qty_per_combo: qtyPer,
         possibleCombos,
         unitPrice: Number(item.product.selling_price) || 0,
       }
     })
-
-    if (minCombos === Infinity) minCombos = 0
 
     const totalRegular = items.reduce((sum, it) => sum + (it.unitPrice * it.qty_per_combo), 0)
 

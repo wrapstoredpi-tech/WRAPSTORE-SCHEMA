@@ -12,6 +12,7 @@ import { useAuth } from '../contexts/AuthContext'
 import ProductImageHover from '../components/common/ProductImageHover'
 import { getFormattedProductName } from '../lib/productUtils'
 import { updateCombosAfterProductStockChange } from '../lib/comboSync'
+import { adjustProductStock } from '../lib/inventoryUtils'
 
 const PAGE_SIZE = 15
 
@@ -40,8 +41,8 @@ const MOVEMENT_LABELS = {
 }
 
 const getStockStatus = (p) => {
-  const avail = p.current_stock - (Number(p.reserved_stock) || 0)
-  if (avail <= 0 || p.current_stock === 0) return { label: 'OUT OF STOCK', class: 'badge-danger', dot: 'var(--danger)' }
+  const avail = Math.max(0, Number(p.current_stock) || 0)
+  if (avail <= 0) return { label: 'OUT OF STOCK', class: 'badge-danger', dot: 'var(--danger)' }
   if (avail <= p.min_stock_level) return { label: 'LOW STOCK', class: 'badge-warning', dot: 'var(--warning)' }
   return { label: 'IN STOCK', class: 'badge-success', dot: 'var(--success)' }
 }
@@ -83,39 +84,25 @@ const StockModal = ({ product, onClose, onSaved }) => {
   const newStock = computeNewStock()
 
   const handleSave = async () => {
-    if (!quantity || Number(quantity) < 0) { toast.error('Enter a valid quantity'); return }
-    if (movementType === 'REMOVE_STOCK' || movementType === 'DAMAGED') {
-      if (Number(quantity) > product.current_stock) {
-        toast.error(`Cannot remove more than current stock (${product.current_stock})`); return
-      }
-    }
-    if (newStock < 0) { toast.error('Stock cannot go below 0'); return }
-
     setSaving(true)
     try {
-      // Update product stock
-      const { error: updateErr } = await supabase
-        .from('products')
-        .update({ current_stock: newStock })
-        .eq('id', product.id)
-
-      if (updateErr) throw updateErr
-
-      // Record movement
       const isValidUuid = (val) => typeof val === 'string' && /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(val)
       const validUserUuid = isValidUuid(user?.id) ? user.id : null
 
-      const { error: movErr } = await supabase.from('inventory_movements').insert({
-        product_id: product.id,
-        movement_type: movementType,
-        quantity: Math.abs(Number(quantity)),
-        previous_stock: product.current_stock,
-        new_stock: newStock,
+      const result = await adjustProductStock({
+        supabaseClient: supabase,
+        productId: product.id,
+        movementType,
+        quantity,
+        currentStock: product.current_stock,
         reason: reason.trim() || null,
-        performed_by: validUserUuid,
+        performedBy: validUserUuid,
       })
 
-      if (movErr) throw movErr
+      if (!result.success) {
+        toast.error(result.error || 'Failed to update stock')
+        return
+      }
 
       // Auto-update allotted_qty for any combos that include this product
       try {
@@ -124,7 +111,7 @@ const StockModal = ({ product, onClose, onSaved }) => {
         console.warn('Notice syncing combo stock after inventory update:', comboErr)
       }
 
-      toast.success(`Stock updated: ${product.current_stock} → ${newStock}`)
+      toast.success(`Stock updated: ${result.previousStock} → ${result.newStock}`)
       onSaved()
     } catch (err) {
       toast.error(err.message || 'Failed to update stock')
@@ -257,12 +244,26 @@ const HistoryModal = ({ product, onClose }) => {
 
   useEffect(() => {
     const fetchHistory = async () => {
-      const { data } = await supabase
+      let { data, error } = await supabase
         .from('inventory_movements')
         .select(`*, profiles(full_name, email)`)
         .eq('product_id', product.id)
         .order('created_at', { ascending: false })
         .limit(50)
+
+      if (error) {
+        const fallbackRes = await supabase
+          .from('inventory_movements')
+          .select('*')
+          .eq('product_id', product.id)
+          .order('created_at', { ascending: false })
+          .limit(50)
+        data = fallbackRes.data
+        if (fallbackRes.error) {
+          toast.error('Failed to load stock history')
+        }
+      }
+
       setMovements(data || [])
       setLoading(false)
     }
@@ -417,17 +418,17 @@ const Inventory = () => {
   const fetchSummaryMetrics = async () => {
     const { data: allProds } = await supabase
       .from('products')
-      .select('current_stock, reserved_stock, selling_price, min_stock_level')
+      .select('current_stock, selling_price, min_stock_level')
       .eq('approval_status', 'APPROVED')
       .eq('is_active', true)
 
     const list = allProds || []
     const inventoryValue = list.reduce((s, p) => s + Number(p.current_stock || 0) * Number(p.selling_price || 0), 0)
     const lowStockCount = list.filter(p => {
-      const avail = Number(p.current_stock || 0) - (Number(p.reserved_stock) || 0)
+      const avail = Number(p.current_stock || 0)
       return avail > 0 && avail <= Number(p.min_stock_level || 5)
     }).length
-    const outOfStockCount = list.filter(p => (Number(p.current_stock || 0) - (Number(p.reserved_stock) || 0)) <= 0).length
+    const outOfStockCount = list.filter(p => Number(p.current_stock || 0) <= 0).length
 
     setSummaryData({
       inventoryValue,
@@ -460,15 +461,15 @@ const Inventory = () => {
     const { data, count } = await query
     let filtered = data || []
 
-    // Client-side low/in-stock filtering based on available stock
+    // Client-side low/in-stock filtering based on current stock
     if (stockFilter === 'low') {
       filtered = filtered.filter(p => {
-        const avail = p.current_stock - (Number(p.reserved_stock) || 0)
+        const avail = Number(p.current_stock || 0)
         return avail > 0 && avail <= p.min_stock_level
       })
     } else if (stockFilter === 'in') {
       filtered = filtered.filter(p => {
-        const avail = p.current_stock - (Number(p.reserved_stock) || 0)
+        const avail = Number(p.current_stock || 0)
         return avail > p.min_stock_level
       })
     }
@@ -615,7 +616,7 @@ const Inventory = () => {
                     const imgUrl = getPrimaryImage(p.product_images)
                     const status = getStockStatus(p)
                     const displayName = getFormattedProductName(p)
-                    const availStock = Math.max(0, p.current_stock - (Number(p.reserved_stock) || 0))
+                    const availStock = Math.max(0, Number(p.current_stock) || 0)
                     return (
                       <tr key={p.id}>
                         <td>
@@ -663,14 +664,6 @@ const Inventory = () => {
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                             <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: status.dot, flexShrink: 0 }} />
                             <span style={{ fontWeight: 800, fontSize: '15px' }}>{p.current_stock}</span>
-                            {Number(p.reserved_stock || 0) > 0 && (
-                              <span style={{
-                                fontSize: '10px', background: '#fef3c7', color: '#92400e',
-                                border: '1px solid #fcd34d', padding: '1px 5px', borderRadius: 4, fontWeight: 700
-                              }}>
-                                {p.reserved_stock} res.
-                              </span>
-                            )}
                           </div>
                           <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '1px', display: 'flex', gap: 6 }}>
                             <span>Avail: <strong>{availStock}</strong></span>
