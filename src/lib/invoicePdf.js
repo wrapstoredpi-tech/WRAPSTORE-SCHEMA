@@ -187,18 +187,18 @@ export const generateInvoicePDF = async ({ invoice = {}, items = [], store = {},
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(7)
   doc.setTextColor(...INK)
-  doc.text(dateStr, col1X, y + 9)
+  doc.text(dateStr, col1X, y + 12)
   const dateW = doc.getTextWidth(dateStr)
   const customerName = doc.splitTextToSize(invoice.customer_name || 'Walk-in Customer', colW)[0]
-  doc.text(customerName, col2X, y + 9)
+  doc.text(customerName, col2X, y + 12)
 
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(6)
   doc.setTextColor(...MUTED)
-  doc.text(timeStr, col1X + dateW + 5, y + 9)
-  if (invoice.customer_phone) doc.text(String(invoice.customer_phone), col2X, y + 20)
+  doc.text(timeStr, col1X + dateW + 5, y + 12)
+  if (invoice.customer_phone) doc.text(String(invoice.customer_phone), col2X, y + 23)
 
-  y += 29
+  y += 33
 
   // ====================================================
   // 4. ITEMS TABLE: Item | Qty | Price | Amount
@@ -255,9 +255,9 @@ export const generateInvoicePDF = async ({ invoice = {}, items = [], store = {},
       fontSize: 5,
       fontStyle: 'bold',
       textColor: MUTED,
-      cellPadding: { top: 0, bottom: 4, left: 0, right: 0 },
+      cellPadding: { top: 5, bottom: 4, left: 0, right: 0 },
       lineColor: INK,
-      lineWidth: { bottom: 0.6 },
+      lineWidth: { top: 0.6, bottom: 0.6 },
     },
     bodyStyles: {
       lineColor: RULE,
@@ -358,7 +358,7 @@ export const generateInvoicePDF = async ({ invoice = {}, items = [], store = {},
   let ly = totalsTop
   const isPaid = paymentStatusStr === 'PAID' || paymentStatusStr === 'COMPLETED'
   label('Payment', MARGIN_LEFT, ly + 5)
-  ly += 14
+  ly += 17
   const statusText = isPaid ? `PAID · ${paymentMethodLabel}` : `${paymentStatusStr} · ${paymentMethodLabel}`
   const statusCol = isPaid ? GREEN_TEXT : AMBER_TEXT
   doc.setFont('helvetica', 'bold')
