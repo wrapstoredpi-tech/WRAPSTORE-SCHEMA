@@ -188,16 +188,17 @@ export const generateInvoicePDF = async ({ invoice = {}, items = [], store = {},
   doc.setFontSize(7)
   doc.setTextColor(...INK)
   doc.text(dateStr, col1X, y + 9)
+  const dateW = doc.getTextWidth(dateStr)
   const customerName = doc.splitTextToSize(invoice.customer_name || 'Walk-in Customer', colW)[0]
   doc.text(customerName, col2X, y + 9)
 
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(6)
   doc.setTextColor(...MUTED)
-  doc.text(timeStr, col1X, y + 17)
-  if (invoice.customer_phone) doc.text(String(invoice.customer_phone), col2X, y + 17)
+  doc.text(timeStr, col1X + dateW + 5, y + 9)
+  if (invoice.customer_phone) doc.text(String(invoice.customer_phone), col2X, y + 20)
 
-  y += 26
+  y += 29
 
   // ====================================================
   // 4. ITEMS TABLE: Item | Qty | Price | Amount
