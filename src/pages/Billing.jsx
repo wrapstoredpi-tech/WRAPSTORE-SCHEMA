@@ -848,7 +848,8 @@ const Billing = () => {
 
       setSuccessData({
         invoice: atomicRes.invoice,
-        items: cart.map(c => ({ ...c })),
+        // Same row shape as invoice_items, so the receipt PDF shows qty, price and total.
+        items: buildInvoiceItemsPayload(cart, null, getSupportedModels),
         customer: { name: customerName.trim(), phone: cleanPhone },
       })
       toast.success(`Invoice ${atomicRes.invoice?.invoice_number || invoiceNum} generated!`)
