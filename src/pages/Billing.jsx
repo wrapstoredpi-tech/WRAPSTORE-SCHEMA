@@ -795,7 +795,8 @@ const Billing = () => {
         .from('customers')
         .select('id, total_orders, total_spent')
         .eq('phone', cleanPhone)
-        .single()
+        .limit(1)
+        .maybeSingle()
 
       if (existingCustomer) {
         customerId = existingCustomer.id
