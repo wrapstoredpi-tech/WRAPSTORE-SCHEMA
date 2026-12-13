@@ -60,13 +60,17 @@ test('1 & 2. Single and multiple product invoice totals and snapshot', async () 
     assert.equal(totals.subtotal, 797)
     assert.equal(totals.discountAmount, 0)
     assert.equal(totals.taxableAmount, 797)
-    assert.equal(totals.gstAmount, 143.46)
-    assert.equal(totals.grandTotal, 940.46)
+    // Selling prices are final: product gst_percentage is ignored, no GST is added.
+    assert.equal(totals.gstAmount, 0)
+    assert.equal(totals.grandTotal, 797)
 
     const items = mod.buildInvoiceItemsPayload(cart, 'inv-1')
     assert.equal(items.length, 2)
     assert.equal(items[0].product_id, PROD_1)
     assert.equal(items[0].quantity, 2)
+    assert.equal(items[0].gst_pct, 0)
+    assert.equal(items[0].line_total, 598)
+    assert.equal(items[1].line_total, 199)
     assert.equal(items[1].product_name, 'Matte Skin')
   } finally {
     mod.cleanup()
@@ -155,14 +159,13 @@ test('7. Discount (percentage + manual) and final amount calculation', async () 
     const cart = [
       { id: PROD_1, name: 'Wrap', selling_price: 1000, qty: 1, discount_percentage: 10, gst_percentage: 18 },
     ]
-    // lineSubtotal = 1000, item disc = 100, taxable = 900, gst = 162
     // bill discountPct = 5% of 1000 = 50, manual = 25 => totalDiscount = 75
-    // taxableAmount = 1000 - 75 = 925, grandTotal = 925 + 162 = 1087
+    // no GST is added, so grandTotal = 1000 - 75 = 925
     const totals = mod.computeBillTotals(cart, 5, 25)
     assert.equal(totals.subtotal, 1000)
     assert.equal(totals.discountAmount, 75)
-    assert.equal(totals.gstAmount, 162)
-    assert.equal(totals.grandTotal, 1087)
+    assert.equal(totals.gstAmount, 0)
+    assert.equal(totals.grandTotal, 925)
   } finally {
     mod.cleanup()
   }

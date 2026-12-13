@@ -214,7 +214,7 @@ const ProductSearch = ({ onAddToCart }) => {
         current_stock: comboStock,
         min_stock_level: 2,
         discount_percentage: 0,
-        gst_percentage: 18,
+        gst_percentage: 0,
         product_images: firstImg ? [{ public_url: firstImg, is_primary: true }] : [],
         isCombo: true,
         combo_items: items,
@@ -370,9 +370,7 @@ const ProductSearch = ({ onAddToCart }) => {
 const CartItemRow = ({ item, onQtyChange, onRemove, onModelChange }) => {
   const lineSubtotal = item.selling_price * item.qty
   const discAmt = lineSubtotal * (item.discount_percentage / 100)
-  const taxable = lineSubtotal - discAmt
-  const gst = taxable * (item.gst_percentage / 100)
-  const lineTotal = taxable + gst
+  const lineTotal = lineSubtotal - discAmt
 
   const supportedModels = getSupportedModels(item)
   const hasMultipleModels = supportedModels.length > 1
@@ -450,7 +448,6 @@ const CartItemRow = ({ item, onQtyChange, onRemove, onModelChange }) => {
             <span>{item.mobile_model}</span>
           ) : null}
 
-          <span style={{ color: 'var(--text-muted)' }}>GST {item.gst_percentage}%</span>
         </div>
         {!item.isCombo && item.qty > item.current_stock && (
           <div style={{ fontSize: 11, color: 'var(--danger)', fontWeight: 600, marginTop: 2 }}>
@@ -628,7 +625,7 @@ const Billing = () => {
   const [cart, setCart] = useState([])
   const [customerName, setCustomerName] = useState('')
   const [customerPhone, setCustomerPhone] = useState('')
-  const [discountPct, setDiscountPct] = useState(18)
+  const [discountPct, setDiscountPct] = useState(0)
   const [manualDiscountAmt, setManualDiscountAmt] = useState('')
   const [paymentMethod, setPaymentMethod] = useState('Cash')
   const [notes, setNotes] = useState('')
@@ -747,7 +744,7 @@ const Billing = () => {
     setCart([])
     setCustomerName('')
     setCustomerPhone('')
-    setDiscountPct(18)
+    setDiscountPct(0)
     setManualDiscountAmt('')
     setPaymentMethod('Cash')
     setNotes('')
@@ -795,7 +792,8 @@ const Billing = () => {
         .from('customers')
         .select('id, total_orders, total_spent')
         .eq('phone', cleanPhone)
-        .single()
+        .limit(1)
+        .maybeSingle()
 
       if (existingCustomer) {
         customerId = existingCustomer.id
@@ -850,7 +848,8 @@ const Billing = () => {
 
       setSuccessData({
         invoice: atomicRes.invoice,
-        items: cart.map(c => ({ ...c })),
+        // Same row shape as invoice_items, so the receipt PDF shows qty, price and total.
+        items: buildInvoiceItemsPayload(cart, null, getSupportedModels),
         customer: { name: customerName.trim(), phone: cleanPhone },
       })
       toast.success(`Invoice ${atomicRes.invoice?.invoice_number || invoiceNum} generated!`)
@@ -1048,7 +1047,6 @@ const Billing = () => {
                     `Discount${discountPct > 0 && Number(manualDiscountAmt) > 0 ? ` (${discountPct}% + ₹${manualDiscountAmt})` : discountPct > 0 ? ` (${discountPct}%)` : ''}`,
                     '- ' + INR(totals.discountAmount)
                   ] : null,
-                  ['GST', INR(totals.gstAmount)],
                 ].filter(Boolean).map(([label, value]) => (
                   <div key={label} style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span style={{ color: 'var(--text-muted)' }}>{label}</span>
