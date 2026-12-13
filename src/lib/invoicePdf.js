@@ -139,7 +139,7 @@ export const generateInvoicePDF = async ({ invoice = {}, items = [], store = {},
   const storeAddress = store?.address || 'Railway Station Rd, Dharmapuri, Tamil Nadu, India - 636701'
   const storePhoneRaw = (store?.phone && store.phone !== '+91 81227 47947') ? store.phone : '+91 63839 40534'
   const storePhone = storePhoneRaw.startsWith('Phone:') ? storePhoneRaw : `Phone: ${storePhoneRaw}`
-  const storeGstin = store?.gstin ? `GSTIN: ${store.gstin}` : 'GSTIN: 33ABCDE1234F1Z5'
+  const storeGstin = store?.gstin ? `GSTIN: ${store.gstin}` : null
 
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(5.6)
@@ -171,7 +171,7 @@ export const generateInvoicePDF = async ({ invoice = {}, items = [], store = {},
   doc.setTextColor(...WHITE)
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(11)
-  doc.text('TAX INVOICE', MARGIN_LEFT + 7, y + bannerH / 2 + 3.8)
+  doc.text('INVOICE', MARGIN_LEFT + 7, y + bannerH / 2 + 3.8)
 
   doc.setFontSize(9.5)
   doc.text(String(invoice.invoice_number || ''), RIGHT_X - 7, y + bannerH / 2 + 3.5, { align: 'right' })
@@ -349,7 +349,6 @@ export const generateInvoicePDF = async ({ invoice = {}, items = [], store = {},
   const totalsRows = [
     ['Subtotal', INR(invoice.subtotal)],
     Number(invoice.discount_amount) > 0 ? ['Discount', '- ' + INR(invoice.discount_amount)] : null,
-    ['GST (Included)', INR(invoice.gst_amount)],
   ].filter(Boolean)
 
   totalsRows.forEach(([label, value]) => {

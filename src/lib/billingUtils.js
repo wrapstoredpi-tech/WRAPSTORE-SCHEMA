@@ -18,32 +18,25 @@ const isMissingRpcError = (error) => {
 }
 
 /**
- * Computes subtotal, discounts, GST, and grand total with 2-decimal rounding.
+ * Computes subtotal, discount and grand total with 2-decimal rounding.
+ * Selling prices are final: no GST is added on top. gstAmount is always 0
+ * and is kept only because the invoices table and RPC still have the column.
  */
 export function computeBillTotals(cartItems = [], discountPct = 0, manualDiscountAmt = 0) {
   let subtotal = 0
-  let totalGst = 0
 
   for (const item of cartItems) {
     const price = Number(item.selling_price) || 0
     const qty = Number(item.qty) || 0
-    const itemDiscPct = Number(item.discount_percentage) || 0
-    const gstPct = Number(item.gst_percentage) || 0
-
-    const lineSubtotal = price * qty
-    const discAmt = lineSubtotal * (itemDiscPct / 100)
-    const taxable = lineSubtotal - discAmt
-    const gst = taxable * (gstPct / 100)
-
-    subtotal += lineSubtotal
-    totalGst += gst
+    subtotal += price * qty
   }
 
   const pctDiscountAmt = subtotal * ((Number(discountPct) || 0) / 100)
   const manualAmt = Math.max(0, Number(manualDiscountAmt) || 0)
   const totalDiscountAmt = pctDiscountAmt + manualAmt
   const taxableAmount = Math.max(0, subtotal - totalDiscountAmt)
-  const grandTotal = Math.max(0, taxableAmount + totalGst)
+  const totalGst = 0
+  const grandTotal = taxableAmount
 
   return {
     subtotal: round2(subtotal),
@@ -73,13 +66,10 @@ export function buildInvoiceItemsPayload(cart = [], invoiceId = null, getSupport
     const price = Number(item.selling_price) || 0
     const qty = Number(item.qty) || 0
     const itemDiscPct = Number(item.discount_percentage) || 0
-    const gstPct = Number(item.gst_percentage) || 0
 
     const lineSubtotal = price * qty
     const discAmt = lineSubtotal * (itemDiscPct / 100)
-    const taxable = lineSubtotal - discAmt
-    const gst = taxable * (gstPct / 100)
-    const lineTotal = round2(taxable + gst)
+    const lineTotal = round2(lineSubtotal - discAmt)
 
     const supported = getSupportedModelsFn(item)
     const chosenModel =
@@ -97,7 +87,7 @@ export function buildInvoiceItemsPayload(cart = [], invoiceId = null, getSupport
       quantity: qty,
       unit_price: price,
       discount_pct: itemDiscPct,
-      gst_pct: gstPct,
+      gst_pct: 0,
       line_total: lineTotal,
     }
   })

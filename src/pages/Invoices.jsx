@@ -110,7 +110,6 @@ const InvoiceModal = ({ invoice, onClose, onInvoiceUpdated }) => {
                     <th>Model</th>
                     <th style={{ textAlign: 'center' }}>Qty</th>
                     <th style={{ textAlign: 'right' }}>Unit Price</th>
-                    <th style={{ textAlign: 'center' }}>GST%</th>
                     <th style={{ textAlign: 'right' }}>Total</th>
                   </tr>
                 </thead>
@@ -125,7 +124,6 @@ const InvoiceModal = ({ invoice, onClose, onInvoiceUpdated }) => {
                       <td style={{ fontSize: 12, color: 'var(--text-muted)' }}>{item.billed_model || item.mobile_model || '—'}</td>
                       <td style={{ textAlign: 'center', fontWeight: 700 }}>{item.quantity}</td>
                       <td style={{ textAlign: 'right' }}>{INR(item.unit_price)}</td>
-                      <td style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: 12 }}>{item.gst_pct}%</td>
                       <td style={{ textAlign: 'right', fontWeight: 700 }}>{INR(item.line_total)}</td>
                     </tr>
                   ))}
@@ -139,7 +137,6 @@ const InvoiceModal = ({ invoice, onClose, onInvoiceUpdated }) => {
                 {[
                   ['Subtotal', INR(currentInv.subtotal)],
                   currentInv.discount_amount > 0 ? ['Discount', '- ' + INR(currentInv.discount_amount)] : null,
-                  ['GST', INR(currentInv.gst_amount)],
                 ].filter(Boolean).map(([k, v]) => (
                   <div key={k} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '4px 0', borderBottom: '1px solid var(--border)' }}>
                     <span style={{ color: 'var(--text-muted)' }}>{k}</span>
