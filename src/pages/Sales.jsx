@@ -14,6 +14,7 @@ import {
   XAxis, YAxis, CartesianGrid, Tooltip, Legend, Cell, PieChart, Pie
 } from 'recharts'
 import { supabase } from '../lib/supabase'
+import { SALES_CHANNELS, isCountedOnlineOrder, onlineOrderAmount, pickChannel, productTypeBucket } from '../lib/salesChannel'
 
 const INR = (v) => '₹' + Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const INR_SHORT = (v) => '₹' + Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })
@@ -35,13 +36,14 @@ const PAYMENT_COLORS = {
 }
 
 const Sales = () => {
+  const [channel, setChannel] = useState('all') // 'all' | 'store' | 'online'
   const [dateRange, setDateRange] = useState('month') // 'today', 'yesterday', 'week', 'month', 'custom'
   const [customStart, setCustomStart] = useState('')
   const [customEnd, setCustomEnd] = useState('')
-  const [invoices, setInvoices] = useState([])
-  const [invoiceItems, setInvoiceItems] = useState([])
-  const [onlineOrders, setOnlineOrders] = useState([])
-  const [onlineOrderItems, setOnlineOrderItems] = useState([])
+  const [rawInvoices, setInvoices] = useState([])
+  const [rawInvoiceItems, setInvoiceItems] = useState([])
+  const [rawOnlineOrders, setOnlineOrders] = useState([])
+  const [rawOnlineOrderItems, setOnlineOrderItems] = useState([])
   const [loading, setLoading] = useState(true)
 
   // Calculate range bounds
@@ -102,12 +104,7 @@ const Sales = () => {
       ])
 
       const invList = invData || []
-      const onlineList = (onlineData || []).filter(o =>
-        o.payment_status === 'PAID' ||
-        o.payment_status === 'COMPLETED' ||
-        o.payment_status === 'captured' ||
-        ['CONFIRMED', 'PROCESSING', 'PACKED', 'SHIPPED', 'DELIVERED'].includes(o.order_status)
-      )
+      const onlineList = (onlineData || []).filter(isCountedOnlineOrder)
 
       setInvoices(invList)
       setOnlineOrders(onlineList)
@@ -146,6 +143,18 @@ const Sales = () => {
     fetchData()
   }, [dateRange, customStart, customEnd])
 
+  // Data for the chosen channel (Combined / Store only / Website only)
+  const { invoices, invoiceItems, onlineOrders, onlineOrderItems } = useMemo(
+    () => pickChannel(channel, {
+      invoices: rawInvoices,
+      invoiceItems: rawInvoiceItems,
+      onlineOrders: rawOnlineOrders,
+      onlineOrderItems: rawOnlineOrderItems,
+    }),
+    [channel, rawInvoices, rawInvoiceItems, rawOnlineOrders, rawOnlineOrderItems]
+  )
+  const channelLabel = channel === 'store' ? 'Store' : channel === 'online' ? 'Website' : 'Store & Website'
+
   // Aggregate Metrics (Omnichannel)
   const summary = useMemo(() => {
     const posSales = invoices.reduce((s, i) => s + Number(i.grand_total || 0), 0)
@@ -153,7 +162,7 @@ const Sales = () => {
     const posGst = invoices.reduce((s, i) => s + Number(i.gst_amount || 0), 0)
     const posDiscounts = invoices.reduce((s, i) => s + Number(i.discount_amount || 0), 0)
 
-    const onlineSales = onlineOrders.reduce((s, o) => s + Number(o.total_amount || 0), 0)
+    const onlineSales = onlineOrders.reduce((s, o) => s + onlineOrderAmount(o), 0)
     const onlineCount = onlineOrders.length
     const onlineGst = onlineOrders.reduce((s, o) => s + Number(o.gst_amount || 0), 0)
     const onlineDiscounts = onlineOrders.reduce((s, o) => s + Number(o.discount_amount || 0), 0)
@@ -194,7 +203,7 @@ const Sales = () => {
       const d = new Date(ord.created_at)
       const key = d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
       if (!map[key]) map[key] = { date: key, sales: 0, posSales: 0, onlineSales: 0, count: 0 }
-      const amt = Number(ord.total_amount || 0)
+      const amt = onlineOrderAmount(ord)
       map[key].sales += amt
       map[key].onlineSales += amt
       map[key].count += 1
@@ -209,26 +218,29 @@ const Sales = () => {
       samsung_case: { name: 'Samsung Premium Cases', sales: 0, units: 0, color: '#3b82f6' },
       mobile_sticker: { name: 'Mobile Stickers', sales: 0, units: 0, color: '#10b981' },
       combo: { name: 'Combos & Packs', sales: 0, units: 0, color: '#8b5cf6' },
+      custom_case: { name: 'Custom Printed Cases', sales: 0, units: 0, color: '#db2777' },
+      accessories: { name: 'Accessories', sales: 0, units: 0, color: '#f59e0b' },
+      other: { name: 'Other', sales: 0, units: 0, color: '#9ca3af' },
     }
 
     // POS Items
     invoiceItems.forEach(item => {
-      const t = item.product_type || 'iphone_case'
-      const key = map[t] ? t : 'iphone_case'
+      const key = productTypeBucket(item.product_type)
       map[key].sales += Number(item.line_total || 0)
       map[key].units += Number(item.quantity || 0)
     })
 
     // Online Items
     onlineOrderItems.forEach(item => {
-      let t = item.product_type || 'iphone_case'
-      if (t === 'case') t = 'iphone_case'
-      const key = map[t] ? t : 'iphone_case'
+      const key = productTypeBucket(item.product_type)
       map[key].sales += Number(item.line_total || 0)
       map[key].units += Number(item.quantity || 0)
     })
 
-    return Object.values(map)
+    // Always show the two main case types; other buckets only when they sold something
+    return Object.entries(map)
+      .filter(([key, t]) => t.units > 0 || key === 'iphone_case' || key === 'samsung_case')
+      .map(([, t]) => t)
   }, [invoiceItems, onlineOrderItems])
 
   // Payment Breakdown (Omnichannel)
@@ -253,7 +265,7 @@ const Sales = () => {
     })
 
     onlineOrders.forEach(ord => {
-      map['Online (Razorpay)'].value += Number(ord.total_amount || 0)
+      map['Online (Razorpay)'].value += onlineOrderAmount(ord)
       map['Online (Razorpay)'].count += 1
     })
 
@@ -304,7 +316,7 @@ const Sales = () => {
       <div className="section-header" style={{ marginBottom: 16 }}>
         <div>
           <div className="section-title">Sales Analytics</div>
-          <div className="section-subtitle">Real-time revenue, order trends, and product performance (POS & Online)</div>
+          <div className="section-subtitle">Real-time revenue, order trends, and product performance for the store and the website</div>
         </div>
         <button className="btn btn-secondary btn-sm" onClick={fetchData}>
           <RefreshCw size={13} /> Refresh
@@ -329,6 +341,24 @@ const Sales = () => {
                 onClick={() => setDateRange(tab.id)}
               >
                 {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div role="tablist" aria-label="Sales channel" style={{ display: 'inline-flex', gap: 2, padding: 3, background: '#f1f5f9', borderRadius: 999 }}>
+            {SALES_CHANNELS.map(c => (
+              <button
+                key={c.id}
+                role="tab"
+                aria-selected={channel === c.id}
+                onClick={() => setChannel(c.id)}
+                style={{
+                  border: 'none', cursor: 'pointer', borderRadius: 999, padding: '6px 14px', fontSize: 12, fontWeight: 600,
+                  background: channel === c.id ? '#111827' : 'transparent',
+                  color: channel === c.id ? '#fff' : '#475569',
+                }}
+              >
+                {c.label}
               </button>
             ))}
           </div>
@@ -366,10 +396,14 @@ const Sales = () => {
                 <TrendingUp size={20} color="#10b981" strokeWidth={2.5} />
               </div>
               <div className="stat-content">
-                <div className="stat-label">Total Sales (Omnichannel)</div>
+                <div className="stat-label">Total Sales ({channelLabel})</div>
                 <div className="stat-value">{INR(summary.totalSales)}</div>
                 <div className="stat-sub">
-                  POS: {INR(summary.posSales)} ({summary.posCount}) · Online: {INR(summary.onlineSales)} ({summary.onlineCount})
+                  {channel === 'all'
+                    ? <>Store: {INR(summary.posSales)} ({summary.posCount}) · Website: {INR(summary.onlineSales)} ({summary.onlineCount})</>
+                    : channel === 'store'
+                      ? <>{summary.posCount} store bills</>
+                      : <>{summary.onlineCount} paid website orders</>}
                 </div>
               </div>
             </div>
@@ -392,7 +426,7 @@ const Sales = () => {
               <div className="stat-content">
                 <div className="stat-label">Units Sold</div>
                 <div className="stat-value">{summary.totalUnits.toLocaleString()}</div>
-                <div className="stat-sub">Combined store & online orders</div>
+                <div className="stat-sub">{channel === 'all' ? 'Combined store & website orders' : channel === 'store' ? 'Store bills only' : 'Website orders only'}</div>
               </div>
             </div>
 
@@ -414,7 +448,7 @@ const Sales = () => {
             <div className="card">
               <div className="card-header">
                 <span className="card-title">Sales Trend</span>
-                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Revenue over time (POS & Online combined)</span>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Revenue over time ({channelLabel})</span>
               </div>
               <div className="card-body">
                 {trendData.length === 0 ? (
@@ -436,9 +470,16 @@ const Sales = () => {
                       <YAxis tick={{ fontSize: 11, fill: '#6b7280' }} axisLine={false} tickLine={false} tickFormatter={INR_SHORT} />
                       <Tooltip
                         contentStyle={{ border: '1px solid #e5e7eb', borderRadius: 8, fontSize: 12 }}
-                        formatter={(val) => [INR(val), 'Total Sales']}
+                        formatter={(val, name) => [INR(val), name]}
                       />
-                      <Area type="monotone" dataKey="sales" stroke="#111827" strokeWidth={2.5} fillOpacity={1} fill="url(#salesGrad)" />
+                      <Area type="monotone" dataKey="sales" name="Total" stroke="#111827" strokeWidth={2.5} fillOpacity={1} fill="url(#salesGrad)" />
+                      {channel === 'all' && (
+                        <>
+                          <Area type="monotone" dataKey="posSales" name="Store" stroke="#10b981" strokeWidth={2} fill="none" />
+                          <Area type="monotone" dataKey="onlineSales" name="Website" stroke="#0284c7" strokeWidth={2} fill="none" />
+                          <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
+                        </>
+                      )}
                     </AreaChart>
                   </ResponsiveContainer>
                 )}
@@ -449,7 +490,7 @@ const Sales = () => {
             <div className="card">
               <div className="card-header">
                 <span className="card-title">Sales by Product Type</span>
-                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Omnichannel Scope</span>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{channelLabel}</span>
               </div>
               <div className="card-body">
                 {typeData.every(t => t.sales === 0) ? (
@@ -538,7 +579,7 @@ const Sales = () => {
             <div className="card" style={{ padding: 0 }}>
               <div className="card-header" style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)' }}>
                 <span className="card-title">Top Selling Products</span>
-                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Ranked by revenue (POS + Online)</span>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Ranked by revenue ({channelLabel})</span>
               </div>
               <div className="table-container" style={{ border: 'none' }}>
                 {topProducts.length === 0 ? (
