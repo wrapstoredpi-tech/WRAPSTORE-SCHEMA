@@ -13,6 +13,7 @@ import { useAuth } from '../contexts/AuthContext'
 import { updateCombosAfterProductStockChange } from '../lib/comboSync'
 import { printInvoicePDF } from '../lib/invoicePdf'
 import ProductImageHover from '../components/common/ProductImageHover'
+import CustomCasePhoto, { signCustomCasePaths } from '../components/common/CustomCasePhoto'
 import { cancelAndRefundOnlineOrderFromPos } from '../lib/onlineOrderApi'
 
 const INR = (v) => '₹' + Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -499,6 +500,23 @@ const OnlineOrders = () => {
 
     return () => { active = false }
   }, [selectedOrder?.id, selectedOrder?.online_order_items?.length])
+
+  // Signed URLs for customers' custom case photos (private bucket, staff can read)
+  const [customPhotoUrls, setCustomPhotoUrls] = useState({})
+  useEffect(() => {
+    const missing = []
+    for (const o of orders) {
+      for (const it of o.online_order_items || []) {
+        if (it.custom_image_path && !customPhotoUrls[it.custom_image_path]) missing.push(it.custom_image_path)
+      }
+    }
+    if (missing.length === 0) return
+    let active = true
+    signCustomCasePaths(missing).then((map) => {
+      if (active && Object.keys(map).length) setCustomPhotoUrls((prev) => ({ ...prev, ...map }))
+    })
+    return () => { active = false }
+  }, [orders, customPhotoUrls])
 
   // Helper to resolve product thumbnail
   const getItemImage = useCallback((item) => {
@@ -1709,6 +1727,15 @@ const OnlineOrders = () => {
                                     onClick={(e) => e.stopPropagation()}
                                     style={{ display: 'inline-flex' }}
                                   >
+                                    {item.custom_image_path ? (
+                                      <CustomCasePhoto
+                                        path={item.custom_image_path}
+                                        url={customPhotoUrls[item.custom_image_path]}
+                                        model={item.mobile_model}
+                                        orderNumber={order.order_number}
+                                        size={32}
+                                      />
+                                    ) : (
                                     <ProductImageHover
                                       src={img}
                                       images={allImgs.length > 0 ? allImgs : (img ? [img] : [])}
@@ -1718,6 +1745,7 @@ const OnlineOrders = () => {
                                       product={prod}
                                       position="right"
                                     />
+                                    )}
                                   </div>
                                 )
                               })}
@@ -2113,6 +2141,15 @@ const OnlineOrders = () => {
                           onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
                         >
                           <div style={{ flexShrink: 0 }}>
+                            {item.custom_image_path ? (
+                              <CustomCasePhoto
+                                path={item.custom_image_path}
+                                url={customPhotoUrls[item.custom_image_path]}
+                                model={item.mobile_model}
+                                orderNumber={selectedOrder.order_number}
+                                size={44}
+                              />
+                            ) : (
                             <ProductImageHover
                               src={img}
                               images={allImgs.length > 0 ? allImgs : (img ? [img] : [])}
@@ -2122,6 +2159,7 @@ const OnlineOrders = () => {
                               product={prod}
                               position="left"
                             />
+                            )}
                           </div>
                           <div style={{ flex: 1, minWidth: 0 }}>
                             <div
