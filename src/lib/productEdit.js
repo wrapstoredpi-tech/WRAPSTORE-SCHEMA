@@ -13,10 +13,10 @@ export function approvalStatusForEdit({ currentStatus, isSuperAdmin }) {
 
 /** Turns a new-product payload into an edit payload. */
 export function buildEditPayload(payload, { currentStatus, isSuperAdmin }) {
-  // Stock is adjusted separately; the other two have no field on the form.
+  // Stock is adjusted separately. Purchase cost is kept in product_costs
+  // (staff only), never on the products row the website can read.
   const {
     current_stock: _stock,
-    min_stock_level: _minStock,
     purchase_price: _purchasePrice,
     approval_status: _status,
     ...editPayload

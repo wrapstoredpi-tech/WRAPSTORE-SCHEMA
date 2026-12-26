@@ -10,6 +10,7 @@ import { compressImage, uploadToStorageWithRetry } from '../lib/imageUtils'
 import { adjustProductStock } from '../lib/inventoryUtils'
 import { updateCombosAfterProductStockChange } from '../lib/comboSync'
 import { buildEditPayload, stockChangeForEdit } from '../lib/productEdit'
+import { parseLowStockLimit, marginFor, loadProductCost, saveProductCost } from '../lib/productCost'
 
 const IPHONE_MODELS = [
   'iPhone Duo',
@@ -801,7 +802,7 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
           id: `variant-existing-${prefillData.id || Date.now()}`,
           name: prefillData.name || '',
           description: prefillData.description || '',
-          purchase_price: prefillData.purchase_price?.toString() || '',
+          purchase_price: '',
           mrp: mrpValue ? mrpValue.toString() : '',
           selling_price: prefillData.selling_price?.toString() || '',
           quantity: (prefillData.current_stock ?? prefillData.initial_stock)?.toString() || '',
@@ -825,6 +826,13 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
 
         setVariantDraft({ ...initialVariant })
         setVariantsList([])
+
+        // Purchase cost is kept in the staff-only product_costs table
+        if (prefillData.id) {
+          loadProductCost(supabase, prefillData.id).then(cost => {
+            if (cost) setVariantDraft(prev => ({ ...prev, purchase_price: cost }))
+          })
+        }
       }
     }
   }, [prefillData])
@@ -843,6 +851,7 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
         .maybeSingle()
 
       if (prodData) {
+        const savedCost = await loadProductCost(supabase, prodData.id)
         const mrpValue = getMrp(prodData)
         const colorVal = prodData.color_variants || ''
         const colors = parseModels(colorVal)
@@ -857,7 +866,7 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
           collection: prodData.collection || '',
           magsafe: prodData.magsafe === true || prodData.magsafe === 'Yes' || prodData.magsafe === 'true',
           description: prodData.description || '',
-          purchase_price: prodData.purchase_price?.toString() || '',
+          purchase_price: savedCost,
           selling_price: prodData.selling_price?.toString() || '',
           discount_percentage: prodData.discount_percentage?.toString() || '0',
           gst_percentage: prodData.gst_percentage != null ? prodData.gst_percentage.toString() : '18',
@@ -889,7 +898,7 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
           id: `variant-existing-${prodData.id}`,
           name: prodData.name || '',
           description: prodData.description || '',
-          purchase_price: prodData.purchase_price?.toString() || '',
+          purchase_price: savedCost,
           mrp: mrpValue ? mrpValue.toString() : '',
           selling_price: prodData.selling_price?.toString() || '',
           quantity: prodData.current_stock?.toString() || '',
@@ -1408,7 +1417,7 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
           discount_percentage: Number(form.discount_percentage) || 0,
           gst_percentage: isNaN(Number(form.gst_percentage)) ? 0 : Number(form.gst_percentage),
           current_stock: quantity,
-          min_stock_level: Number(form.min_stock_level) || 5,
+          min_stock_level: parseLowStockLimit(form.min_stock_level),
           approval_status: 'PENDING_APPROVAL',
         }
         const payload = targetId
@@ -1524,6 +1533,18 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
             created_at: data?.created_at || new Date().toISOString(),
             updated_at: data?.updated_at || new Date().toISOString(),
           })
+        }
+
+        if (!isLocalFallback && productUuid) {
+          const costRes = await saveProductCost(supabase, {
+            productId: productUuid,
+            cost: v.purchase_price,
+            isEdit: Boolean(targetId),
+            userId: validCreatedBy,
+          })
+          if (costRes.error) {
+            toast.error(`Product saved, but purchase cost was not: ${costRes.error}`, { duration: 8000 })
+          }
         }
 
         if (targetId) {
@@ -3095,6 +3116,28 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
                       onChange={e => setVariantDraft(prev => ({ ...prev, selling_price: e.target.value }))}
                     />
                   </div>
+                  <div className="form-group" style={{ flex: '1 1 180px', marginBottom: 0 }}>
+                    <label className="form-label">Purchase Cost <span style={{ fontWeight: 400, color: 'var(--text-muted)', fontSize: 11 }}>(staff only)</span></label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      id="purchase-cost-input"
+                      className="form-input"
+                      placeholder="What you paid per piece"
+                      value={variantDraft.purchase_price === '0' ? '' : variantDraft.purchase_price}
+                      onChange={e => setVariantDraft(prev => ({ ...prev, purchase_price: e.target.value }))}
+                    />
+                    {(() => {
+                      const m = marginFor(variantDraft.purchase_price, variantDraft.selling_price)
+                      if (!m) return <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>Never shown on the website.</div>
+                      return (
+                        <div style={{ fontSize: 12, marginTop: 4, fontWeight: 600, color: m.amount < 0 ? '#dc2626' : '#059669' }}>
+                          {m.amount < 0 ? 'Loss' : 'Profit'} ₹{Math.abs(m.amount).toLocaleString('en-IN')} per piece · {m.percent}% margin
+                        </div>
+                      )
+                    })()}
+                  </div>
                 </div>
 
                 {/* Quantity Row */}
@@ -3109,6 +3152,21 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
                       value={variantDraft.quantity}
                       onChange={e => setVariantDraft(prev => ({ ...prev, quantity: e.target.value }))}
                     />
+                  </div>
+                  <div className="form-group" style={{ flex: '0 1 240px', marginBottom: 0 }}>
+                    <label className="form-label">Low-stock Alert At</label>
+                    <input
+                      type="number"
+                      min="0"
+                      id="low-stock-limit-input"
+                      className="form-input"
+                      placeholder="5"
+                      value={form.min_stock_level ?? ''}
+                      onChange={e => setForm(prev => ({ ...prev, min_stock_level: e.target.value }))}
+                    />
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
+                      Shows as "Low stock" at or below this. 0 turns the alert off.
+                    </div>
                   </div>
                 </div>
 
