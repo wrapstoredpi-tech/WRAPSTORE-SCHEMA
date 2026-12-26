@@ -2,11 +2,12 @@ import React, { useEffect, useState } from 'react'
 import {
   Search, ChevronLeft, ChevronRight, FileText, Printer,
   Download, Eye, X, ArrowUpDown, RefreshCw, AlertCircle,
-  MessageCircle, CheckCircle2
+  MessageCircle, CheckCircle2, RotateCcw
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { supabase } from '../lib/supabase'
 import { downloadInvoicePDF, printInvoicePDF } from '../lib/invoicePdf'
+import { REFUND_METHODS, canReturnInvoice, invoiceStatusLabel, isReturned, returnInvoice } from '../lib/invoiceReturn'
 
 const INR = (v) => '₹' + Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
@@ -27,19 +28,45 @@ const InvoiceModal = ({ invoice, onClose, onInvoiceUpdated }) => {
   const [loading, setLoading] = useState(true)
   const [actioning, setActioning] = useState(null)
   const [currentInv, setCurrentInv] = useState(invoice)
+  const [returnInfo, setReturnInfo] = useState(null)
+  const [showReturn, setShowReturn] = useState(false)
+  const [returnReason, setReturnReason] = useState('')
+  const [refundMethod, setRefundMethod] = useState(invoice.payment_method || 'Cash')
+  const [returning, setReturning] = useState(false)
 
   useEffect(() => {
     const load = async () => {
-      const [{ data: itemsData }, { data: storeData }] = await Promise.all([
+      const [{ data: itemsData }, { data: storeData }, retRes] = await Promise.all([
         supabase.from('invoice_items').select('*').eq('invoice_id', invoice.id).order('created_at'),
         supabase.from('store_settings').select('*').limit(1).single(),
+        isReturned(invoice)
+          ? supabase.from('pos_invoice_returns').select('*').eq('invoice_id', invoice.id).maybeSingle()
+          : Promise.resolve({ data: null }),
       ])
       setItems(itemsData || [])
       setStore(storeData)
+      setReturnInfo(retRes?.data || null)
       setLoading(false)
     }
     load()
   }, [invoice.id])
+
+  const handleReturn = async () => {
+    setReturning(true)
+    const res = await returnInvoice(supabase, { invoice: currentInv, reason: returnReason, refundMethod })
+    setReturning(false)
+    if (!res.success) {
+      toast.error(res.error)
+      return
+    }
+    toast.success(`${currentInv.invoice_number} returned. Stock is back on the shelf.`)
+    setCurrentInv(res.invoice)
+    setReturnInfo(res.ret)
+    setShowReturn(false)
+    onInvoiceUpdated?.(res.invoice)
+  }
+
+  const status = invoiceStatusLabel(currentInv)
 
   const handleDownload = async () => {
     setActioning('download')
@@ -69,8 +96,8 @@ const InvoiceModal = ({ invoice, onClose, onInvoiceUpdated }) => {
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <span className="modal-title">{currentInv.invoice_number}</span>
-              <span className={`badge ${currentInv.payment_status === 'PAID' ? 'badge-success' : 'badge-warning'}`}>
-                {currentInv.payment_status}
+              <span className={`badge ${status.badge}`}>
+                {status.text}
               </span>
             </div>
             <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
@@ -95,7 +122,7 @@ const InvoiceModal = ({ invoice, onClose, onInvoiceUpdated }) => {
               </div>
               <div style={{ background: '#f9fafb', borderRadius: 'var(--radius)', padding: 14 }}>
                 <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 6 }}>Payment & Date</div>
-                <div style={{ fontWeight: 700, fontSize: 14 }}>{currentInv.payment_method} · <span style={{ color: 'var(--success)' }}>{currentInv.payment_status}</span></div>
+                <div style={{ fontWeight: 700, fontSize: 14 }}>{currentInv.payment_method} · <span style={{ color: isReturned(currentInv) ? 'var(--danger)' : 'var(--success)' }}>{status.text}</span></div>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>{dateStr} {timeStr}</div>
               </div>
             </div>
@@ -155,10 +182,69 @@ const InvoiceModal = ({ invoice, onClose, onInvoiceUpdated }) => {
                 Note: {currentInv.notes}
               </div>
             )}
+
+            {isReturned(currentInv) && (
+              <div style={{ marginTop: 16, background: 'var(--danger-bg)', border: '1px solid var(--danger-border)', borderRadius: 'var(--radius)', padding: 14 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, color: 'var(--danger)', fontSize: 13 }}>
+                  <RotateCcw size={14} /> Bill returned
+                </div>
+                {returnInfo ? (
+                  <div style={{ fontSize: 13, marginTop: 6, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+                    {INR(returnInfo.refund_amount)} given back by {returnInfo.refund_method} on{' '}
+                    {new Date(returnInfo.created_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}.
+                    <br />Reason: {returnInfo.reason}
+                    <br />All items went back into stock. This bill no longer counts in sales.
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 13, marginTop: 6, color: 'var(--text-secondary)' }}>This bill no longer counts in sales.</div>
+                )}
+              </div>
+            )}
+
+            {showReturn && (
+              <div style={{ marginTop: 16, border: '1px solid var(--danger-border)', borderRadius: 'var(--radius)', padding: 14 }}>
+                <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>Return this whole bill?</div>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 12 }}>
+                  Every item goes back into stock, {INR(currentInv.grand_total)} is marked as given back, and the bill stops counting in sales. This can't be undone.
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 160px', gap: 10 }}>
+                  <div>
+                    <label className="form-label" htmlFor="return-reason">Reason</label>
+                    <input
+                      id="return-reason"
+                      className="form-input"
+                      placeholder="e.g. wrong model, damaged, changed mind"
+                      value={returnReason}
+                      onChange={e => setReturnReason(e.target.value)}
+                      autoFocus
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label" htmlFor="refund-method">Money given back by</label>
+                    <select id="refund-method" className="form-select" value={refundMethod} onChange={e => setRefundMethod(e.target.value)}>
+                      {REFUND_METHODS.map(m => <option key={m} value={m}>{m}</option>)}
+                    </select>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+                  <button className="btn btn-secondary btn-sm" onClick={() => setShowReturn(false)} disabled={returning}>Keep bill</button>
+                  <button className="btn btn-danger btn-sm" onClick={handleReturn} disabled={returning || !returnReason.trim()}>
+                    {returning ? <><div className="btn-spinner" /> Returning...</> : <><RotateCcw size={13} /> Return bill</>}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
-        <div className="modal-footer" style={{ justifyContent: 'flex-end' }}>
+        <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
+          <div>
+            {canReturnInvoice(currentInv) && !showReturn && !loading && (
+              <button className="btn btn-ghost" style={{ color: 'var(--danger)' }} onClick={() => setShowReturn(true)}>
+                <RotateCcw size={13} /> Return bill
+              </button>
+            )}
+          </div>
           <div style={{ display: 'flex', gap: 8 }}>
             <button className="btn btn-secondary" onClick={onClose}>Close</button>
             <button className="btn btn-secondary" onClick={handleDownload} disabled={actioning === 'download' || loading}>
@@ -182,6 +268,7 @@ const Invoices = () => {
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [paymentFilter, setPaymentFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
   const [sortField, setSortField] = useState('created_at')
   const [sortDir, setSortDir] = useState('desc')
   const [selectedInvoice, setSelectedInvoice] = useState(null)
@@ -197,7 +284,7 @@ const Invoices = () => {
     let query = supabase
       .from('invoices')
       .select('*', { count: 'exact' })
-      .eq('payment_status', 'PAID')
+      .in('payment_status', statusFilter ? [statusFilter] : ['PAID', 'CANCELLED'])
 
     if (search) {
       query = query.or(`invoice_number.ilike.%${search}%,customer_name.ilike.%${search}%,customer_phone.ilike.%${search}%`)
@@ -214,7 +301,7 @@ const Invoices = () => {
     setLoading(false)
   }
 
-  useEffect(() => { fetchInvoices() }, [search, paymentFilter, sortField, sortDir, page])
+  useEffect(() => { fetchInvoices() }, [search, paymentFilter, statusFilter, sortField, sortDir, page])
 
   const handleSort = (field) => {
     if (sortField === field) setSortDir(d => d === 'asc' ? 'desc' : 'asc')
@@ -277,6 +364,11 @@ const Invoices = () => {
           <option value="Card">Card</option>
           <option value="Other">Other</option>
         </select>
+        <select className="filter-select" value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setPage(1) }}>
+          <option value="">All bills</option>
+          <option value="PAID">Completed</option>
+          <option value="CANCELLED">Returned</option>
+        </select>
       </div>
 
       <div className="card" style={{ padding: 0 }}>
@@ -327,15 +419,15 @@ const Invoices = () => {
                         <div style={{ fontWeight: 600, fontSize: 13 }}>{inv.customer_name}</div>
                       </td>
                       <td style={{ fontSize: 12, color: 'var(--text-muted)' }}>{inv.customer_phone}</td>
-                      <td style={{ fontWeight: 800, fontSize: 14 }}>{INR(inv.grand_total)}</td>
+                      <td style={{ fontWeight: 800, fontSize: 14, ...(isReturned(inv) ? { textDecoration: 'line-through', color: 'var(--text-muted)' } : {}) }}>{INR(inv.grand_total)}</td>
                       <td>
                         <span className={`badge ${PAYMENT_COLORS[inv.payment_method] || 'badge-secondary'}`}>
                           {PAYMENT_LABELS[inv.payment_method] || inv.payment_method}
                         </span>
                       </td>
                       <td>
-                        <span className={`badge ${inv.payment_status === 'PAID' ? 'badge-success' : 'badge-warning'}`}>
-                          {inv.payment_status === 'PAID' ? 'Completed' : inv.payment_status}
+                        <span className={`badge ${invoiceStatusLabel(inv).badge}`}>
+                          {invoiceStatusLabel(inv).text}
                         </span>
                       </td>
                       <td>
