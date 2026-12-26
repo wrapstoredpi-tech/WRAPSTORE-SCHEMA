@@ -7,6 +7,9 @@ import { useAuth } from '../contexts/AuthContext'
 import { fetchMergedCategories } from '../lib/categoryStorage'
 import { getMrp } from '../lib/productUtils'
 import { compressImage, uploadToStorageWithRetry } from '../lib/imageUtils'
+import { adjustProductStock } from '../lib/inventoryUtils'
+import { updateCombosAfterProductStockChange } from '../lib/comboSync'
+import { buildEditPayload, stockChangeForEdit } from '../lib/productEdit'
 
 const IPHONE_MODELS = [
   'iPhone Duo',
@@ -141,7 +144,7 @@ const isValidUuid = (val) => typeof val === 'string' && /^[0-9a-fA-F]{8}-[0-9a-f
 const AddProduct = ({ prefillData = null, onSave = null }) => {
   const navigate = useNavigate()
   const { id: productId } = useParams()
-  const { user } = useAuth()
+  const { user, isSuperAdmin } = useAuth()
 
   const [categories, setCategories] = useState([])
   const [subcategories, setSubcategories] = useState([])
@@ -615,6 +618,12 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
     ...(prefillData ? { magsafe: prefillData.magsafe === true || prefillData.magsafe === 'Yes' || prefillData.magsafe === 'true' } : {}),
   })
 
+  const isEdit = Boolean(productId || prefillData?.id)
+  const editStaysLive = isEdit && isSuperAdmin && form.approval_status === 'APPROVED'
+
+  // Stock already saved for the product being edited, so a retry never applies the same change twice
+  const savedStockRef = useRef(null)
+
   const [errors, setErrors] = useState({})
 
   useEffect(() => {
@@ -854,6 +863,7 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
           gst_percentage: prodData.gst_percentage != null ? prodData.gst_percentage.toString() : '18',
           initial_stock: prodData.current_stock?.toString() || '',
           min_stock_level: prodData.min_stock_level?.toString() || '5',
+          approval_status: prodData.approval_status,
         })
         setSelectedModels(parseModels(prodData.mobile_model))
         setSelectedColors(colors)
@@ -1376,7 +1386,7 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
 
         const prodName = (targetId && v.name && v.name.trim()) ? v.name.trim() : (v.name && v.name.trim() ? v.name.trim() : generateProductName(v.name))
 
-        const payload = {
+        const newProductPayload = {
           name: prodName,
           product_type: resolveProductType(),
           category_id: resolvedCategoryId,
@@ -1401,6 +1411,9 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
           min_stock_level: Number(form.min_stock_level) || 5,
           approval_status: 'PENDING_APPROVAL',
         }
+        const payload = targetId
+          ? buildEditPayload(newProductPayload, { currentStatus: form.approval_status, isSuperAdmin })
+          : newProductPayload
 
         if (validCreatedBy) {
           payload.created_by = validCreatedBy
@@ -1460,6 +1473,9 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
           const retry = targetId
             ? await supabase.from('products').update(currentPayload).eq('id', targetId).select().single()
             : await supabase.from('products').insert(currentPayload).select().single()
+          if (retry.error && targetId) {
+            throw new Error(`Changes were not saved: ${retry.error.message}`)
+          }
           if (retry.error) {
             const localUuid = `prod-local-${Date.now()}-${i}`
             const localRecord = {
@@ -1484,6 +1500,7 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
               id: productUuid,
               product_id: data?.product_id || `WS-${Math.floor(100000 + Math.random() * 900000)}`,
               ...payload,
+              ...(targetId ? data : {}),
               mah: variantMah,
               strap_mm: variantStrapMm,
               pin_type: variantPinType,
@@ -1499,6 +1516,7 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
             id: productUuid,
             product_id: data?.product_id || `WS-${Math.floor(100000 + Math.random() * 900000)}`,
             ...payload,
+            ...(targetId ? data : {}),
             mah: variantMah,
             strap_mm: variantStrapMm,
             pin_type: variantPinType,
@@ -1508,8 +1526,28 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
           })
         }
 
-        // Record initial stock movement
-        if (!isLocalFallback && productUuid && quantity > 0) {
+        if (targetId) {
+          // Apply only the quantity change typed in the form, on top of the live stock
+          const loadedStock = savedStockRef.current ?? form.current_stock ?? form.initial_stock
+          const stockChange = stockChangeForEdit(loadedStock, v.quantity)
+          if (stockChange) {
+            const stockRes = await adjustProductStock({
+              supabaseClient: supabase,
+              productId: targetId,
+              ...stockChange,
+              currentStock: data.current_stock,
+              reason: 'Quantity changed on product edit',
+              performedBy: validCreatedBy,
+            })
+            if (stockRes.success) {
+              savedStockRef.current = quantity
+              await updateCombosAfterProductStockChange([targetId], supabase)
+            } else {
+              toast.error(`Product details saved, but stock was not changed: ${stockRes.error}`, { duration: 8000 })
+            }
+          }
+        } else if (!isLocalFallback && productUuid && quantity > 0) {
+          // Record initial stock movement
           const movementPayload = {
             product_id: productUuid,
             movement_type: 'INITIAL_STOCK',
@@ -1687,7 +1725,9 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
       if (imageUploadFailedCount > 0) {
         toast.error(`Products created, but ${imageUploadFailedCount} variant image(s) could not be uploaded due to network interruption. You can edit the products to attach images.`, { duration: 6000 })
       }
-      toast.success(createdCount === 1 ? '1 product submitted for approval!' : `${createdCount} products submitted for approval!`)
+      if (isEdit && createdCount === 1) {
+        toast.success(editStaysLive ? 'Product updated!' : 'Product updated and submitted for approval!')
+      } else toast.success(createdCount === 1 ? '1 product submitted for approval!' : `${createdCount} products submitted for approval!`)
 
       if (onSave) onSave()
       else navigate('/products')
@@ -3366,9 +3406,11 @@ const AddProduct = ({ prefillData = null, onSave = null }) => {
             }}>
               <Info size={18} style={{ flexShrink: 0 }} />
               <div>
-                <strong>Approval Required</strong>
+                <strong>{editStaysLive ? 'Product stays live' : 'Approval Required'}</strong>
                 <div style={{ marginTop: '2px', color: '#3b82f6' }}>
-                  {variantsList.length > 1
+                  {editStaysLive
+                    ? 'Your changes apply straight away. Any extra variants you add are new products and still need approval.'
+                    : variantsList.length > 1
                     ? `Each of the ${variantsList.length} product variants will be added as standalone products and submitted for Super Admin approval.`
                     : 'This product will be submitted for Super Admin approval before becoming active in inventory.'}
                 </div>
