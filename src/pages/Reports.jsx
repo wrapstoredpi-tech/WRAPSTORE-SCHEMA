@@ -11,6 +11,7 @@ import {
   AlertTriangle, XCircle, ArrowUpRight, Globe, ShoppingBag
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { isCountedOnlineOrder, onlineOrderAmount } from '../lib/salesChannel'
 
 const INR = (v) => '₹' + Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
@@ -130,15 +131,8 @@ const Reports = () => {
   }, [invoices, salesPeriod])
 
   const filteredOnlineOrders = useMemo(() => {
-    const validOrders = onlineOrders.filter(o => 
-      o.order_status !== 'CANCELLED' &&
-      (
-        o.payment_status === 'PAID' ||
-        o.payment_status === 'COMPLETED' ||
-        o.payment_status === 'captured' ||
-        ['CONFIRMED', 'PROCESSING', 'PACKED', 'SHIPPED', 'DELIVERED'].includes(o.order_status)
-      )
-    )
+    // Paid, not cancelled or refunded: the same rule as Sales Analytics
+    const validOrders = onlineOrders.filter(isCountedOnlineOrder)
     if (salesPeriod === 'today') {
       const today = new Date().toISOString().slice(0, 10)
       return validOrders.filter(o => o.created_at?.startsWith(today))
@@ -159,8 +153,8 @@ const Reports = () => {
     const posCount = filteredInvoices.length
 
     // Online Website Orders
-    const onlineSales = filteredOnlineOrders.reduce((s, o) => s + Number(o.total_amount || 0), 0)
-    const onlineTaxable = filteredOnlineOrders.reduce((s, o) => s + Number(o.subtotal_amount || o.subtotal || o.total_amount || 0), 0)
+    const onlineSales = filteredOnlineOrders.reduce((s, o) => s + onlineOrderAmount(o), 0)
+    const onlineTaxable = filteredOnlineOrders.reduce((s, o) => s + Number(o.subtotal ?? onlineOrderAmount(o)), 0)
     const onlineGst = filteredOnlineOrders.reduce((s, o) => s + Number(o.gst_amount || 0), 0)
     const onlineDiscount = filteredOnlineOrders.reduce((s, o) => s + Number(o.discount_amount || 0), 0)
     const onlineCount = filteredOnlineOrders.length
@@ -204,7 +198,7 @@ const Reports = () => {
       const ch = 'website'
       if (!map[ch]) map[ch] = { channel: ch, revenue: 0, count: 0, ...(CHANNEL_META[ch] || {}) }
       filteredOnlineOrders.forEach(ord => {
-        map[ch].revenue += Number(ord.total_amount || 0)
+        map[ch].revenue += onlineOrderAmount(ord)
         map[ch].count += 1
       })
     }
@@ -239,7 +233,7 @@ const Reports = () => {
         customerPhone: ord.customer_phone || '—',
         paymentMethod: ord.payment_method ? `${ord.payment_method}` : 'Razorpay (Online)',
         gst: Number(ord.gst_amount || 0),
-        total: Number(ord.total_amount || 0),
+        total: onlineOrderAmount(ord),
       })
     })
     return list.sort((a, b) => new Date(b.date) - new Date(a.date))
