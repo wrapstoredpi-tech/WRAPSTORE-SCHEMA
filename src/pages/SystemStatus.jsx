@@ -411,36 +411,29 @@ const SystemStatus = () => {
     // ---- 10. Supabase Storage ----
     setCheck('storage', { status: 'running' })
     try {
-      const { data: buckets, error } = await supabase.storage.listBuckets()
-      if (error) throw error
+      // Staff logins can't list buckets (the bucket list is kept private), so
+      // test the real thing: upload a tiny file to product-images and remove it.
+      const testFileName = `__connection_test_${Date.now()}.txt`
+      const testContent = new Blob(['wrapstore-connection-test'], { type: 'text/plain' })
 
-      const productImagesBucket = buckets?.find(b => b.name === 'product-images')
+      const { error: uploadErr } = await supabase.storage
+        .from('product-images')
+        .upload(testFileName, testContent, { cacheControl: '1', upsert: false })
 
-      if (!productImagesBucket) {
-        setCheck('storage', {
-          status: 'fail',
-          detail: `Storage reachable, but "product-images" bucket not found. Run schema_stage0.sql in Supabase SQL Editor.`
-        })
-      } else {
-        // Also try to upload a tiny test file and immediately delete it
-        const testFileName = `__connection_test_${Date.now()}.txt`
-        const testContent = new Blob(['wrapstore-connection-test'], { type: 'text/plain' })
-
-        const { error: uploadErr } = await supabase.storage
-          .from('product-images')
-          .upload(testFileName, testContent, { cacheControl: '1', upsert: false })
-
-        if (uploadErr) throw uploadErr
-
-        // Delete the test file immediately
-        await supabase.storage.from('product-images').remove([testFileName])
-
-        setCheck('storage', {
-          status: 'pass',
-          detail: `Bucket "product-images" exists · Upload test passed · Test file removed`
-        })
-        passCount++
+      if (uploadErr) {
+        const msg = uploadErr.message || String(uploadErr)
+        throw new Error(/not found/i.test(msg) ? 'Bucket "product-images" not found' : msg)
       }
+
+      const { error: removeErr } = await supabase.storage.from('product-images').remove([testFileName])
+
+      setCheck('storage', {
+        status: 'pass',
+        detail: removeErr
+          ? `Bucket "product-images" · Upload test passed · Test file could not be removed: ${removeErr.message}`
+          : `Bucket "product-images" · Upload test passed · Test file removed`
+      })
+      passCount++
     } catch (err) {
       setCheck('storage', {
         status: 'fail',
