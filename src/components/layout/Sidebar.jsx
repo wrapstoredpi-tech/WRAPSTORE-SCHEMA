@@ -138,6 +138,7 @@ const Sidebar = ({ isCollapsed = false, toggleSidebar }) => {
         <NavItem to="/combos" icon={PackagePlus} label="Add Combo" isCollapsed={isCollapsed} />
         <NavItem to="/categories" icon={Tag} label="Categories" isCollapsed={isCollapsed} />
         <NavItem to="/inventory" icon={Warehouse} label="Inventory" isCollapsed={isCollapsed} />
+        <NavItem to="/smart-inventory" icon={Sparkles} label="Smart Inventory" isCollapsed={isCollapsed} />
 
         {/* Customers & Reports */}
         <div style={{ height: '8px' }} />
