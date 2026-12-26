@@ -13,6 +13,7 @@ import ProductImageHover from '../components/common/ProductImageHover'
 import { getFormattedProductName } from '../lib/productUtils'
 import { updateCombosAfterProductStockChange } from '../lib/comboSync'
 import { adjustProductStock } from '../lib/inventoryUtils'
+import { needsClientStockFilter, pageByStockLevel } from '../lib/stockFilter'
 
 const PAGE_SIZE = 15
 
@@ -452,30 +453,21 @@ const Inventory = () => {
       query = query.or(`category_id.eq.${typeFilter},product_type.eq.${typeFilter}`)
     }
     if (stockFilter === 'out') query = query.eq('current_stock', 0)
-    if (stockFilter === 'low') query = query.gt('current_stock', 0)
 
-    query = query
-      .order(sortField, { ascending: sortDir === 'asc' })
-      .range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1)
+    query = query.order(sortField, { ascending: sortDir === 'asc' })
 
-    const { data, count } = await query
-    let filtered = data || []
-
-    // Client-side low/in-stock filtering based on current stock
-    if (stockFilter === 'low') {
-      filtered = filtered.filter(p => {
-        const avail = Number(p.current_stock || 0)
-        return avail > 0 && avail <= p.min_stock_level
-      })
-    } else if (stockFilter === 'in') {
-      filtered = filtered.filter(p => {
-        const avail = Number(p.current_stock || 0)
-        return avail > p.min_stock_level
-      })
+    // Low / In stock compare each product with its own minimum, so filter the whole list
+    // here and then show one page of it. Otherwise only the current page was checked.
+    if (needsClientStockFilter(stockFilter)) {
+      const { data } = await query
+      const { rows, total: matched } = pageByStockLevel(data || [], stockFilter, page, PAGE_SIZE)
+      setProducts(rows)
+      setTotal(matched)
+    } else {
+      const { data, count } = await query.range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1)
+      setProducts(data || [])
+      setTotal(count || 0)
     }
-
-    setProducts(filtered)
-    setTotal(count || 0)
     setLoading(false)
   }
 
