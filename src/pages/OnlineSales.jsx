@@ -150,55 +150,28 @@ const LogSaleForm = ({ onSaved }) => {
 
     setSaving(true)
     try {
-      // 1. Insert the online_sales record
-      const payload = {
-        product_id: selectedProduct.id,
-        quantity,
-        channel,
-        unit_price: parseFloat(unitPrice),
-        total_amount: totalAmount,
-        customer_name: customerName.trim() || null,
-        customer_phone: customerPhone.trim() || null,
-        notes: customerPhone.trim() ? `Phone: ${customerPhone.trim()}` : null,
-        sale_date: saleDate,
-        created_by: user?.id ?? null,
-      }
-
-      let { error: saleErr } = await supabase
-        .from('online_sales')
-        .insert(payload)
-
-      // Graceful fallback if customer_phone column is not yet created in Supabase table
-      if (saleErr && (saleErr.message?.includes('customer_phone') || saleErr.code === '42703')) {
-        console.warn('customer_phone column missing on online_sales, inserting fallback without it:', saleErr)
-        const { customer_phone, ...fallbackPayload } = payload
-        const { error: fbErr } = await supabase.from('online_sales').insert(fallbackPayload)
-        if (fbErr) throw fbErr
-      } else if (saleErr) {
-        throw saleErr
-      }
-
-      // 2. Atomic stock deduction via DB function (race-condition safe)
-      const { data: deductResult, error: rpcErr } = await supabase.rpc('deduct_stock', {
+      // Save the sale and take the stock in one step, so they can never disagree
+      const { data: result, error: rpcErr } = await supabase.rpc('record_manual_channel_sale', {
         p_product_id: selectedProduct.id,
         p_quantity: quantity,
-        p_channel: channel.toUpperCase(),   // e.g. 'INSTAGRAM', 'WHATSAPP'
-        p_reference_id: `${channel}-manual`,
-        p_performed_by: user?.id ?? null,
+        p_channel: channel,
+        p_unit_price: parseFloat(unitPrice),
+        p_customer_name: customerName.trim() || null,
+        p_customer_phone: customerPhone.trim() || null,
+        p_notes: customerPhone.trim() ? `Phone: ${customerPhone.trim()}` : null,
+        p_sale_date: saleDate,
       })
 
-      if (rpcErr) {
-        console.warn('Stock deduction warning:', rpcErr.message)
-        toast.success(`Sale logged for ${CHANNEL_MAP[channel]?.label}!`)
-        toast(`⚠ Stock deduction: ${rpcErr.message}`, { icon: '⚠️' })
-      } else if (!deductResult?.success) {
-        toast.success(`Sale logged for ${CHANNEL_MAP[channel]?.label}!`)
-        toast(`⚠ Stock: ${deductResult?.error || 'Check inventory manually'}`, { icon: '⚠️' })
-      } else {
-        toast.success(
-          `Sale logged! Stock: ${deductResult.previous_stock} → ${deductResult.new_stock}`
-        )
+      if (rpcErr) throw rpcErr
+      if (!result?.success) {
+        const msg = result?.error === 'Not enough stock'
+          ? `Not enough stock: only ${result.available} left. Sale not saved.`
+          : (result?.error || 'Sale not saved.')
+        toast.error(msg)
+        return
       }
+
+      toast.success(`Sale logged! Stock: ${result.previous_stock} → ${result.new_stock}`)
 
       // Auto-update allotted_qty for any combos that include this product
       if (selectedProduct?.id) {
@@ -506,14 +479,24 @@ const OnlineSales = () => {
   useEffect(() => { fetchSales() }, [fetchSales])
 
   const handleDelete = async (id) => {
-    if (!window.confirm('Delete this sale record? Stock will NOT be restored automatically.')) return
-    const { error } = await supabase.from('online_sales').delete().eq('id', id)
-    if (error) {
-      toast.error('Delete failed: ' + error.message)
-    } else {
-      toast.success('Sale record deleted.')
-      fetchSales()
+    if (!window.confirm('Delete this sale record? The quantity will be put back into stock.')) return
+    const sale = sales.find(s => s.id === id)
+    const { data: result, error } = await supabase.rpc('delete_manual_channel_sale', { p_sale_id: id })
+    if (error || !result?.success) {
+      toast.error('Delete failed: ' + (error?.message || result?.error || 'unknown error'))
+      return
     }
+    toast.success(result.restored > 0
+      ? `Sale deleted. ${result.restored} put back in stock (${result.previous_stock} → ${result.new_stock}).`
+      : 'Sale deleted. No stock had been taken for it, so none was put back.')
+    if (sale?.product_id && result.restored > 0) {
+      try {
+        await updateCombosAfterProductStockChange([sale.product_id], supabase)
+      } catch (comboErr) {
+        console.warn('Notice syncing combo stock after sale delete:', comboErr)
+      }
+    }
+    fetchSales()
   }
 
   return (

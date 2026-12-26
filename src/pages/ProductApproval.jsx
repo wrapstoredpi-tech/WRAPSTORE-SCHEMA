@@ -8,6 +8,7 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import ProductImageHover from '../components/common/ProductImageHover'
 import { getFormattedProductName } from '../lib/productUtils'
+import { loadProductCosts, marginFor } from '../lib/productCost'
 
 const formatProductType = (p) => {
   if (p?.categories?.name) return p.categories.name
@@ -106,7 +107,8 @@ const ProductApproval = () => {
       }
     }
 
-    setProducts(merged)
+    const costs = await loadProductCosts(supabase, merged.map(p => p.id))
+    setProducts(merged.map(p => ({ ...p, cost: costs[p.id] ?? null })))
     setLoading(false)
   }
 
@@ -514,8 +516,12 @@ const ProductApproval = () => {
                       <div style={{ fontWeight: 600, color: 'var(--text-muted)', fontSize: '11px', textTransform: 'uppercase', marginBottom: 4 }}>
                         Pricing Details
                       </div>
-                      <div>Purchase: ₹{Number(p.purchase_price || 0).toLocaleString('en-IN')}</div>
+                      <div>Purchase cost: {p.cost ? `₹${Number(p.cost).toLocaleString('en-IN')}` : 'Not entered'}</div>
                       <div>Selling: ₹{Number(p.selling_price || 0).toLocaleString('en-IN')}</div>
+                      {(() => {
+                        const m = marginFor(p.cost, p.selling_price)
+                        return m ? <div style={{ color: m.amount < 0 ? '#dc2626' : '#059669', fontWeight: 600 }}>Margin: ₹{m.amount.toLocaleString('en-IN')} ({m.percent}%)</div> : null
+                      })()}
                     </div>
 
                     <div>
@@ -523,7 +529,7 @@ const ProductApproval = () => {
                         Stock Levels
                       </div>
                       <div>Current Stock: {p.current_stock || 0} units</div>
-                      <div>Min Alert: {p.min_stock_level || 5} units</div>
+                      <div>Low-stock alert at: {p.min_stock_level ?? 5} units</div>
                     </div>
 
                     {p.description && (
