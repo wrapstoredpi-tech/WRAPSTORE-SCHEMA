@@ -127,6 +127,7 @@ const EditProduct = () => {
     current_stock: product.current_stock?.toString() || '0',
     initial_stock: product.current_stock?.toString() || '0',
     min_stock_level: product.min_stock_level?.toString() || '5',
+    approval_status: product.approval_status,
     product_images: product.product_images || [],
   }
 
