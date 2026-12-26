@@ -2,7 +2,7 @@
 -- POS bill returns (whole bill)
 -- ============================================================================
 --
--- NOT APPLIED TO LIVE YET. Apply only after the owner approves.
+-- APPLIED TO LIVE 26 Dec 2026 (owner approved) as migration pos_invoice_returns_20261226.
 --
 -- Before this there was no way to take back a POS bill: the stock stayed out
 -- and the sale stayed in every total. return_pos_invoice() now:
