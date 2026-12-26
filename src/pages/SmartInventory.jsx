@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { getFormattedProductName } from '../lib/productUtils'
+import { unitsSoldByProduct } from '../lib/salesVelocity'
 
 const INR = (v) => '₹' + Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
@@ -19,6 +20,8 @@ const SmartInventory = () => {
   const navigate = useNavigate()
   const [products, setProducts] = useState([])
   const [invoiceItems, setInvoiceItems] = useState([])
+  const [onlineOrders, setOnlineOrders] = useState([])
+  const [onlineOrderItems, setOnlineOrderItems] = useState([])
   const [loading, setLoading] = useState(true)
   const [activeFilter, setActiveFilter] = useState('ALL') // 'ALL', 'LOW_STOCK', 'FAST_MOVING', 'SLOW_MOVING', 'RESTOCK'
   const [search, setSearch] = useState('')
@@ -41,8 +44,25 @@ const SmartInventory = () => {
         .select('product_id, product_id_code, quantity, created_at, line_total')
         .gte('created_at', sixtyDaysAgo)
 
+      // 3. Website orders from the past 60 days (paid, not cancelled or refunded is checked later)
+      const { data: ordersData } = await supabase
+        .from('online_orders')
+        .select('id, created_at, payment_status, order_status, refund_status')
+        .gte('created_at', sixtyDaysAgo)
+      const orderIds = (ordersData || []).map(o => o.id)
+      let orderItemsData = []
+      if (orderIds.length > 0) {
+        const { data } = await supabase
+          .from('online_order_items')
+          .select('order_id, product_id, product_id_code, quantity, is_combo, combo_components, created_at')
+          .in('order_id', orderIds)
+        orderItemsData = data || []
+      }
+
       setProducts(prodData || [])
       setInvoiceItems(itemsData || [])
+      setOnlineOrders(ordersData || [])
+      setOnlineOrderItems(orderItemsData)
     } catch (err) {
       console.error('Error fetching smart inventory data:', err)
     } finally {
@@ -56,33 +76,11 @@ const SmartInventory = () => {
 
   // Derive intelligent insights from real records
   const analyzedProducts = useMemo(() => {
-    const thirtyDaysAgo = Date.now() - 30 * 86400000
-    const now = Date.now()
-
-    // Map sales by product_id and product_id_code
-    const sales30d = {}
-    const sales60d = {}
-
-    invoiceItems.forEach(it => {
-      const pId = it.product_id || it.product_id_code
-      const pCode = it.product_id_code
-      const qty = Number(it.quantity || 0)
-      const itemTime = new Date(it.created_at).getTime()
-
-      // 60 days
-      sales60d[pId] = (sales60d[pId] || 0) + qty
-      if (pCode) sales60d[pCode] = (sales60d[pCode] || 0) + qty
-
-      // 30 days
-      if (itemTime >= thirtyDaysAgo) {
-        sales30d[pId] = (sales30d[pId] || 0) + qty
-        if (pCode) sales30d[pCode] = (sales30d[pCode] || 0) + qty
-      }
-    })
+    // Store bills and paid website orders both count as sales
+    const sales = unitsSoldByProduct({ invoiceItems, onlineOrders, onlineOrderItems })
 
     return products.map(p => {
-      const sold30 = sales30d[p.id] || sales30d[p.product_id] || 0
-      const sold60 = sales60d[p.id] || sales60d[p.product_id] || 0
+      const { sold30, sold60, store30, online30 } = sales.forProduct(p)
       const velocityPerDay = sold30 / 30
       const stock = Number(p.current_stock || 0)
       const minStock = Number(p.min_stock_level || 5)
@@ -103,6 +101,8 @@ const SmartInventory = () => {
         minStock,
         sold30,
         sold60,
+        store30,
+        online30,
         velocityPerDay,
         daysOfStock,
         isLowStock,
@@ -113,7 +113,7 @@ const SmartInventory = () => {
         suggestedRestockUnits: Math.max(0, suggestedRestockUnits),
       }
     })
-  }, [products, invoiceItems])
+  }, [products, invoiceItems, onlineOrders, onlineOrderItems])
 
   // Counts for KPI tabs
   const lowStockCount = analyzedProducts.filter(p => p.isLowStock).length
@@ -156,7 +156,7 @@ const SmartInventory = () => {
             <Sparkles size={18} color="#6366f1" /> Smart Inventory Management
           </div>
           <div className="section-subtitle">
-            Automated intelligence computed from physical sales velocity and real inventory counts
+            Computed from store bills and website orders, and live stock counts
           </div>
         </div>
         <button className="btn btn-secondary btn-sm" onClick={fetchData}>
@@ -334,13 +334,13 @@ const SmartInventory = () => {
 
                     {prod.isFastMoving && (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#1d4ed8' }}>
-                        <Zap size={14} /> FAST MOVING: Sold {prod.sold30} units in the last 30 days ({prod.velocityPerDay.toFixed(1)} units/day).
+                        <Zap size={14} /> FAST MOVING: Sold {prod.sold30} units in the last 30 days ({prod.store30} in store, {prod.online30} on the website · {prod.velocityPerDay.toFixed(1)} units/day).
                       </div>
                     )}
 
                     {prod.isSlowMoving && (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#4b5563' }}>
-                        <Clock size={14} /> SLOW MOVING: Product {prod.product_id} has had no sales in the last 60 days with {prod.stock} units in inventory.
+                        <Clock size={14} /> SLOW MOVING: Product {prod.product_id} has had no sales in store or on the website in the last 60 days, with {prod.stock} units in inventory.
                       </div>
                     )}
 
