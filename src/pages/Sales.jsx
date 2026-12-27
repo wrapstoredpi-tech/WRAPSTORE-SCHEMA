@@ -443,7 +443,7 @@ const Sales = () => {
           </div>
 
           {/* Charts Row */}
-          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 20, marginBottom: 20 }}>
+          <div className="page-split" style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 20, marginBottom: 20 }}>
             {/* Sales Trend Chart */}
             <div className="card">
               <div className="card-header">
@@ -540,7 +540,7 @@ const Sales = () => {
           </div>
 
           {/* Payment Method Breakdown & Top Products */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 20 }}>
+          <div className="page-split" style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 20 }}>
             {/* Payment Methods */}
             <div className="card">
               <div className="card-header">

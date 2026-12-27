@@ -300,7 +300,7 @@ const Reports = () => {
       </div>
 
       {/* Tabs */}
-      <div style={{ display: 'flex', gap: 8, marginBottom: 20, borderBottom: '1px solid var(--border)', paddingBottom: 12 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 20, borderBottom: '1px solid var(--border)', paddingBottom: 12 }}>
         {[
           { id: 'inventory', label: 'Inventory Report', icon: Warehouse },
           { id: 'sales', label: 'Sales Report', icon: TrendingUp },

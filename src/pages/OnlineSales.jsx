@@ -526,7 +526,7 @@ const OnlineSales = () => {
       </div>
 
       {/* KPI cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14, marginBottom: 20 }}>
+      <div className="stat-row" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14, marginBottom: 20 }}>
         {[
           { label: 'Total Entries', value: stats.total, color: '#6366f1', bg: '#f5f3ff', icon: Package },
           { label: 'Today\'s Entries', value: stats.today, color: '#2563eb', bg: '#eff6ff', icon: Calendar },
@@ -548,7 +548,7 @@ const OnlineSales = () => {
         ))}
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '360px 1fr', gap: 20, alignItems: 'start' }}>
+      <div className="page-split" style={{ display: 'grid', gridTemplateColumns: '360px 1fr', gap: 20, alignItems: 'start' }}>
 
         {/* Left: Log form */}
         <div>
