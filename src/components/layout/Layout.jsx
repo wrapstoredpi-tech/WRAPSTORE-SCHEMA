@@ -3,17 +3,35 @@ import { Outlet } from 'react-router-dom'
 import Sidebar from './Sidebar'
 import Header from './Header'
 
+// On laptops the menu starts as icons, so pages get the width. Each screen type remembers its own choice.
+const LAPTOP_QUERY = '(min-width: 769px) and (max-width: 1699px)'
+const WIDE_KEY = 'wrapstore_sidebar_collapsed'
+const LAPTOP_KEY = 'wrapstore_sidebar_collapsed_laptop'
+
+const readCollapsed = (isLaptop) => {
+  const saved = localStorage.getItem(isLaptop ? LAPTOP_KEY : WIDE_KEY)
+  return saved === null ? isLaptop : saved === 'true'
+}
+
 const Layout = () => {
-  const [isCollapsed, setIsCollapsed] = useState(() => {
-    return localStorage.getItem('wrapstore_sidebar_collapsed') === 'true'
-  })
+  const [isLaptop, setIsLaptop] = useState(() => window.matchMedia(LAPTOP_QUERY).matches)
+  const [isCollapsed, setIsCollapsed] = useState(() => readCollapsed(isLaptop))
+
+  // Moving the window between a laptop and a monitor applies that screen's own choice
+  useEffect(() => {
+    const query = window.matchMedia(LAPTOP_QUERY)
+    const onChange = () => {
+      setIsLaptop(query.matches)
+      setIsCollapsed(readCollapsed(query.matches))
+    }
+    query.addEventListener('change', onChange)
+    return () => query.removeEventListener('change', onChange)
+  }, [])
 
   const toggleSidebar = () => {
-    setIsCollapsed(prev => {
-      const next = !prev
-      localStorage.setItem('wrapstore_sidebar_collapsed', String(next))
-      return next
-    })
+    const next = !isCollapsed
+    localStorage.setItem(isLaptop ? LAPTOP_KEY : WIDE_KEY, String(next))
+    setIsCollapsed(next)
   }
 
   return (

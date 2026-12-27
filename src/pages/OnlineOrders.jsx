@@ -1,10 +1,8 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import {
-  Globe, Package, Clock, CheckCircle2, XCircle, Truck,
-  AlertCircle, RefreshCw, ChevronDown, ChevronUp, Phone,
-  User, MapPin, CreditCard, ShoppingBag, ArrowRight,
-  Wifi, RotateCcw, Box, Check, X, Calendar, ShoppingCart, IndianRupee,
-  Search, SlidersHorizontal, Download, ExternalLink, Eye, MoreHorizontal,
+  Globe, Package, Clock, CheckCircle2, XCircle, Truck, RefreshCw, Phone,
+  ArrowRight, RotateCcw, Box, Check, X, Search, Download, Eye, MoreHorizontal,
   Copy, Printer, ChevronLeft, ChevronRight
 } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -75,6 +73,19 @@ const STATUS_CONFIG = {
   CANCELLED:        { label: 'Cancelled',          color: '#dc2626', bg: '#fef2f2', border: '#fecaca', icon: XCircle },
   RETURNED:         { label: 'Returned',           color: '#9d174d', bg: '#fdf2f8', border: '#fbcfe8', icon: RotateCcw },
 }
+
+// Label of the main button in the details panel
+const NEXT_STEP_LABELS = {
+  CONFIRMED: 'Confirm order',
+  PROCESSING: 'Start processing',
+  PACKED: 'Mark as packed',
+  SHIPPED: 'Mark as shipped',
+  DELIVERED: 'Mark as delivered',
+  RETURNED: 'Mark as returned',
+}
+
+// Width from which list and details fit next to each other (same value in .oo-split, index.css)
+const SIDE_BY_SIDE_WIDTH = 1100
 
 const STATUS_TRANSITIONS = {
   PENDING:          ['CONFIRMED', 'CANCELLED'],
@@ -187,57 +198,15 @@ const TableStatusBadge = ({ status }) => {
   )
 }
 
-// Table Payment Status Badge
-const TablePaymentBadge = ({ method, status }) => {
-  const m = (method || '').toUpperCase()
+// Payment status shown under the amount
+const PaymentText = ({ method, status }) => {
   const s = (status || '').toUpperCase()
-
-  if (s === 'PAID') {
-    return (
-      <span style={{
-        display: 'inline-flex', alignItems: 'center', gap: 5,
-        fontSize: 11, fontWeight: 700, color: '#15803d',
-        background: '#dcfce7', padding: '3px 9px', borderRadius: 12,
-      }}>
-        <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#16a34a' }} />
-        Paid
-      </span>
-    )
-  }
-  if (m === 'COD') {
-    return (
-      <span style={{
-        display: 'inline-flex', alignItems: 'center', gap: 5,
-        fontSize: 11, fontWeight: 700, color: '#c2410c',
-        background: '#ffedd5', padding: '3px 9px', borderRadius: 12,
-      }}>
-        <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#f97316' }} />
-        COD
-      </span>
-    )
-  }
-  if (s === 'FAILED') {
-    return (
-      <span style={{
-        display: 'inline-flex', alignItems: 'center', gap: 5,
-        fontSize: 11, fontWeight: 700, color: '#b91c1c',
-        background: '#fee2e2', padding: '3px 9px', borderRadius: 12,
-      }}>
-        <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#dc2626' }} />
-        Failed
-      </span>
-    )
-  }
-  return (
-    <span style={{
-      display: 'inline-flex', alignItems: 'center', gap: 5,
-      fontSize: 11, fontWeight: 700, color: '#b45309',
-      background: '#fef3c7', padding: '3px 9px', borderRadius: 12,
-    }}>
-      <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#f59e0b' }} />
-      Pending
-    </span>
-  )
+  const [label, color] = s === 'PAID' ? ['Paid', '#15803d']
+    : s === 'REFUNDED' ? ['Refunded', '#9d174d']
+    : s === 'FAILED' ? ['Failed', '#b91c1c']
+    : (method || '').toUpperCase() === 'COD' ? ['COD', '#c2410c']
+    : ['Pending', '#b45309']
+  return <span className="oo-pay" style={{ color }}><i /> {label}</span>
 }
 
 // ====================================================
@@ -258,13 +227,11 @@ const OnlineOrders = () => {
   // Search & Secondary Filters
   const [searchQuery, setSearchQuery] = useState('')
   const [paymentFilter, setPaymentFilter] = useState('ALL')
-  const [channelFilter, setChannelFilter] = useState('ALL')
-  const [showMoreFilters, setShowMoreFilters] = useState(false)
 
   // Table selection & Drawer state
   const [selectedOrderId, setSelectedOrderId] = useState(null)
   const [selectedOrderIds, setSelectedOrderIds] = useState(new Set())
-  const [actionMenuOrderId, setActionMenuOrderId] = useState(null)
+  const [actionMenu, setActionMenu] = useState(null)
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1)
@@ -292,6 +259,12 @@ const OnlineOrders = () => {
   const [cancelSaving, setCancelSaving] = useState(false)
 
   const hasAutoSelectedRef = useRef(false)
+  const splitRef = useRef(null)
+
+  // The Live label and Refresh button sit in the top header to save height
+  const [headerSlot, setHeaderSlot] = useState(null)
+  useEffect(() => setHeaderSlot(document.getElementById('header-page-slot')), [])
+
   const syncedOrdersRef = useRef(new Set())
 
   // Preload product details & all gallery images for rich hover & gallery modal
@@ -426,7 +399,8 @@ const OnlineOrders = () => {
 
         // Select the first order on first load if none selected
         if (!hasAutoSelectedRef.current && list.length > 0) {
-          setSelectedOrderId(list[0].id)
+          // On narrow screens the details cover the list, so wait for a click there
+          if ((splitRef.current?.clientWidth || 0) >= SIDE_BY_SIDE_WIDTH) setSelectedOrderId(list[0].id)
           hasAutoSelectedRef.current = true
         }
       }
@@ -604,32 +578,10 @@ const OnlineOrders = () => {
     return counts
   }, [orders])
 
-  // KPI Metrics computed cleanly
-  const kpiStats = useMemo(() => {
-    const totalOrders = orders.length
-    const pendingFulfillment = statusCounts.NEW + statusCounts.PROCESSING
-    const readyToShip = statusCounts.READY_TO_SHIP
-    const shipped = statusCounts.SHIPPED
-
-    // Delivered
-    const delivered = statusCounts.DELIVERED
-
-    // Total Revenue (excluding cancelled and refunded)
-    const totalRevenue = orders
-      .filter(o => o.order_status !== 'CANCELLED' && o.order_status !== 'RETURNED' && o.payment_status !== 'REFUNDED')
-      .reduce((sum, o) => sum + Number(o.grand_total || 0), 0)
-
-    return {
-      totalOrders,
-      pendingFulfillment,
-      readyToShip,
-      shipped,
-      delivered,
-      totalRevenue,
-      orderGrowth: '↑ +12% vs yesterday',
-      revGrowth: '↑ +18% vs yesterday',
-    }
-  }, [orders, statusCounts])
+  // Total revenue (excluding cancelled and refunded)
+  const totalRevenue = useMemo(() => orders
+    .filter(o => o.order_status !== 'CANCELLED' && o.order_status !== 'RETURNED' && o.payment_status !== 'REFUNDED')
+    .reduce((sum, o) => sum + Number(o.grand_total || 0), 0), [orders])
 
   // Client-side search and filters (instant, zero flicker)
   const filteredOrders = useMemo(() => {
@@ -686,19 +638,14 @@ const OnlineOrders = () => {
         }
       }
 
-      // Channel Filter
-      if (channelFilter !== 'ALL') {
-        if ((o.source || 'WEBSITE').toUpperCase() !== channelFilter) return false
-      }
-
       return true
     })
-  }, [orders, statusFilter, searchQuery, paymentFilter, channelFilter])
+  }, [orders, statusFilter, searchQuery, paymentFilter])
 
   // Reset to page 1 on filter changes
   useEffect(() => {
     setCurrentPage(1)
-  }, [statusFilter, searchQuery, paymentFilter, channelFilter, dateRange])
+  }, [statusFilter, searchQuery, paymentFilter, dateRange])
 
   // Pagination calculation
   const totalPages = Math.ceil(filteredOrders.length / pageSize) || 1
@@ -962,22 +909,30 @@ const OnlineOrders = () => {
 
     if (isCancelled) {
       return [
-        { name: 'Order Placed', completed: true, time: formatTimelineDate(order.created_at) },
-        { name: `Cancelled (${order.cancelled_reason || 'By staff'})`, completed: true, active: false, time: formatTimelineDate(order.updated_at) },
+        { name: 'Placed', completed: true, time: formatTimelineDate(order.created_at) },
+        { name: 'Cancelled', completed: true, bad: true, time: formatTimelineDate(order.updated_at), detail: `Reason: ${order.cancelled_reason || 'By staff'}` },
+      ]
+    }
+
+    if (s === 'RETURNED') {
+      return [
+        { name: 'Placed', completed: true, time: formatTimelineDate(order.created_at) },
+        { name: 'Delivered', completed: true },
+        { name: 'Returned', completed: true, bad: true, time: formatTimelineDate(order.updated_at) },
       ]
     }
 
     return [
       {
-        name: 'Order Placed',
+        name: 'Placed',
         completed: true,
         time: formatTimelineDate(order.created_at),
       },
       {
-        name: 'Payment Confirmed',
+        name: 'Paid',
         completed: isPaid || s !== 'PENDING',
         active: !isPaid && s === 'PENDING',
-        time: isPaid ? formatTimelineDate(order.created_at) : (order.payment_method === 'COD' ? 'Pending (COD)' : 'Pending'),
+        time: isPaid ? formatTimelineDate(order.created_at) : null,
       },
       {
         name: 'Packed',
@@ -1003,660 +958,152 @@ const OnlineOrders = () => {
 
   const timelineSteps = useMemo(() => getTimelineSteps(selectedOrder), [selectedOrder])
 
-  return (
-    <div style={{ maxWidth: '100%', paddingBottom: 30 }}>
-      {/* 1. Page Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <div style={{
-            width: 40,
-            height: 40,
-            borderRadius: 10,
-            background: '#eff6ff',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: '#2563eb',
-          }}>
-            <ShoppingCart size={20} />
-          </div>
-          <div>
-            <h1 style={{ fontSize: 22, fontWeight: 800, margin: 0, color: '#111827', letterSpacing: '-0.02em' }}>
-              Online Orders
-            </h1>
-            <p style={{ fontSize: 13, color: '#64748b', margin: '2px 0 0' }}>
-              Orders from WrapStore website & app
-            </p>
-          </div>
-        </div>
+  const nextStatuses = selectedOrder ? (STATUS_TRANSITIONS[selectedOrder.order_status] || []) : []
+  const forwardStatus = nextStatuses.find(ns => ns !== 'CANCELLED')
+  const hasActiveFilters = Boolean(searchQuery) || statusFilter !== 'ALL' || paymentFilter !== 'ALL' || dateRange !== 'all'
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            background: '#f0fdf4',
-            border: '1px solid #bbf7d0',
-            borderRadius: 20,
-            padding: '4px 12px',
-            fontSize: 11,
-            color: '#16a34a',
-            fontWeight: 600,
-          }}>
-            <Wifi size={11} /> Realtime Connected
-          </div>
+  const resetFilters = () => {
+    setSearchQuery('')
+    setPaymentFilter('ALL')
+    setStatusFilter('ALL')
+    setDateRange('all')
+  }
+
+  // The menu is drawn on top of the page, because the scrolling list would cut it off
+  const openActionMenu = (e, order) => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    const openUp = rect.bottom + 190 > window.innerHeight
+    setActionMenu({
+      order,
+      right: window.innerWidth - rect.right,
+      ...(openUp ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }),
+    })
+  }
+
+  return (
+    <div className="oo-page">
+      {headerSlot && createPortal(
+        <>
+          <span className="oo-live"><i /> Live</span>
           <button
-            className="btn btn-secondary btn-sm"
+            type="button"
+            className="oo-icon-btn"
             onClick={() => fetchOrders(true)}
             disabled={refreshing || loading}
+            title="Refresh"
+            aria-label="Refresh orders"
           >
-            <RefreshCw size={13} className={refreshing || loading ? 'spin' : ''} />
-            Refresh
+            <RefreshCw size={15} className={refreshing || loading ? 'spin' : ''} />
           </button>
+        </>,
+        headerSlot
+      )}
+
+      {/* 1. Status counts, which are also the status filter */}
+      <div className="oo-stats">
+        {STATUS_TABS.map(({ key, label }) => (
+          <button key={key} type="button" aria-pressed={statusFilter === key} onClick={() => setStatusFilter(key)}>
+            <b>{statusCounts[key] ?? 0}</b>
+            <span>{label}</span>
+          </button>
+        ))}
+        <div title="Excludes cancelled and refunded orders">
+          <b>{INR_SHORT(totalRevenue)}</b>
+          <span>Revenue</span>
         </div>
       </div>
 
-      {/* 2. KPI Summary Cards (6 Horizontally Aligned Cards) */}
-      <div style={{ overflowX: 'auto', marginBottom: 16, paddingBottom: 2 }}>
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(6, minmax(140px, 1fr))',
-          gap: 12,
-          minWidth: 860,
-        }}>
-          {/* Card 1: Total Orders */}
-          <div style={{
-            background: '#ffffff',
-            border: '1px solid #e5e7eb',
-            borderRadius: 12,
-            padding: '12px 14px',
-            boxShadow: '0 1px 2px rgba(0, 0, 0, 0.04)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 12,
-            minHeight: 78,
-          }}>
-            <div style={{
-              width: 38,
-              height: 38,
-              borderRadius: 8,
-              background: '#eff6ff',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-            }}>
-              <ShoppingCart size={18} color="#2563eb" strokeWidth={2.2} />
-            </div>
-            <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-              <div style={{ fontSize: 18, fontWeight: 800, color: '#111827', lineHeight: 1.1, letterSpacing: '-0.02em' }}>
-                {kpiStats.totalOrders}
-              </div>
-              <div style={{ fontSize: 11, fontWeight: 500, color: '#6b7280', marginTop: 2, lineHeight: 1.2, whiteSpace: 'nowrap' }}>
-                Total Orders
-              </div>
-              <div style={{ fontSize: 10, fontWeight: 600, color: '#16a34a', marginTop: 2, whiteSpace: 'nowrap' }}>
-                {kpiStats.orderGrowth}
-              </div>
-            </div>
-          </div>
-
-          {/* Card 2: Pending Fulfillment */}
-          <div style={{
-            background: '#ffffff',
-            border: '1px solid #e5e7eb',
-            borderRadius: 12,
-            padding: '12px 14px',
-            boxShadow: '0 1px 2px rgba(0, 0, 0, 0.04)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 12,
-            minHeight: 78,
-          }}>
-            <div style={{
-              width: 38,
-              height: 38,
-              borderRadius: 8,
-              background: '#fff7ed',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-            }}>
-              <Package size={18} color="#ea580c" strokeWidth={2.2} />
-            </div>
-            <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-              <div style={{ fontSize: 18, fontWeight: 800, color: '#111827', lineHeight: 1.1, letterSpacing: '-0.02em' }}>
-                {kpiStats.pendingFulfillment}
-              </div>
-              <div style={{ fontSize: 11, fontWeight: 500, color: '#6b7280', marginTop: 2, lineHeight: 1.2, whiteSpace: 'nowrap' }}>
-                Pending Fulfillment
-              </div>
-            </div>
-          </div>
-
-          {/* Card 3: Ready to Ship */}
-          <div style={{
-            background: '#ffffff',
-            border: '1px solid #e5e7eb',
-            borderRadius: 12,
-            padding: '12px 14px',
-            boxShadow: '0 1px 2px rgba(0, 0, 0, 0.04)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 12,
-            minHeight: 78,
-          }}>
-            <div style={{
-              width: 38,
-              height: 38,
-              borderRadius: 8,
-              background: '#eff6ff',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-            }}>
-              <Truck size={18} color="#2563eb" strokeWidth={2.2} />
-            </div>
-            <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-              <div style={{ fontSize: 18, fontWeight: 800, color: '#111827', lineHeight: 1.1, letterSpacing: '-0.02em' }}>
-                {kpiStats.readyToShip}
-              </div>
-              <div style={{ fontSize: 11, fontWeight: 500, color: '#6b7280', marginTop: 2, lineHeight: 1.2, whiteSpace: 'nowrap' }}>
-                Ready to Ship
-              </div>
-            </div>
-          </div>
-
-          {/* Card 4: Shipped */}
-          <div style={{
-            background: '#ffffff',
-            border: '1px solid #e5e7eb',
-            borderRadius: 12,
-            padding: '12px 14px',
-            boxShadow: '0 1px 2px rgba(0, 0, 0, 0.04)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 12,
-            minHeight: 78,
-          }}>
-            <div style={{
-              width: 38,
-              height: 38,
-              borderRadius: 8,
-              background: '#f0fdf4',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-            }}>
-              <Truck size={18} color="#16a34a" strokeWidth={2.2} />
-            </div>
-            <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-              <div style={{ fontSize: 18, fontWeight: 800, color: '#111827', lineHeight: 1.1, letterSpacing: '-0.02em' }}>
-                {kpiStats.shipped}
-              </div>
-              <div style={{ fontSize: 11, fontWeight: 500, color: '#6b7280', marginTop: 2, lineHeight: 1.2, whiteSpace: 'nowrap' }}>
-                Shipped
-              </div>
-            </div>
-          </div>
-
-          {/* Card 5: Delivered */}
-          <div style={{
-            background: '#ffffff',
-            border: '1px solid #e5e7eb',
-            borderRadius: 12,
-            padding: '12px 14px',
-            boxShadow: '0 1px 2px rgba(0, 0, 0, 0.04)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 12,
-            minHeight: 78,
-          }}>
-            <div style={{
-              width: 38,
-              height: 38,
-              borderRadius: 8,
-              background: '#f0fdf4',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-            }}>
-              <Check size={20} color="#16a34a" strokeWidth={2.6} />
-            </div>
-            <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-              <div style={{ fontSize: 18, fontWeight: 800, color: '#111827', lineHeight: 1.1, letterSpacing: '-0.02em' }}>
-                {kpiStats.delivered}
-              </div>
-              <div style={{ fontSize: 11, fontWeight: 500, color: '#6b7280', marginTop: 2, lineHeight: 1.2, whiteSpace: 'nowrap' }}>
-                {dateRange === 'today' ? 'Delivered Today' : 'Delivered'}
-              </div>
-            </div>
-          </div>
-
-          {/* Card 6: Total Revenue */}
-          <div style={{
-            background: '#ffffff',
-            border: '1px solid #e5e7eb',
-            borderRadius: 12,
-            padding: '12px 14px',
-            boxShadow: '0 1px 2px rgba(0, 0, 0, 0.04)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 12,
-            minHeight: 78,
-          }}>
-            <div style={{
-              width: 38,
-              height: 38,
-              borderRadius: 8,
-              background: '#f0fdf4',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-            }}>
-              <IndianRupee size={18} color="#16a34a" strokeWidth={2.6} />
-            </div>
-            <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-              <div style={{ fontSize: 18, fontWeight: 800, color: '#111827', lineHeight: 1.1, letterSpacing: '-0.02em' }}>
-                {INR_SHORT(kpiStats.totalRevenue)}
-              </div>
-              <div style={{ fontSize: 11, fontWeight: 500, color: '#6b7280', marginTop: 2, lineHeight: 1.2, whiteSpace: 'nowrap' }}>
-                {dateRange === 'today' ? 'Total Revenue Today' : 'Total Revenue'}
-              </div>
-              <div style={{ fontSize: 10, fontWeight: 600, color: '#16a34a', marginTop: 2, whiteSpace: 'nowrap' }}>
-                {kpiStats.revGrowth}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. Order Status Navigation Bar */}
-      <div style={{
-        background: '#ffffff',
-        border: '1px solid #e5e7eb',
-        borderRadius: 12,
-        padding: '6px 8px',
-        marginBottom: 16,
-        boxShadow: '0 1px 2px rgba(0, 0, 0, 0.04)',
-        overflowX: 'auto',
-      }}>
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          flexWrap: 'nowrap',
-          minWidth: 'max-content',
-        }}>
-          {STATUS_TABS.map(({ key, label }) => {
-            const isActive = statusFilter === key
-            const count = statusCounts[key] ?? 0
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setStatusFilter(key)}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 7,
-                  padding: '6px 14px',
-                  borderRadius: 8,
-                  border: 'none',
-                  background: isActive ? '#111827' : 'transparent',
-                  color: isActive ? '#ffffff' : '#374151',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                  fontFamily: 'inherit',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                <span>{label}</span>
-                <span style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  minWidth: 18,
-                  height: 18,
-                  padding: '0 6px',
-                  borderRadius: 9,
-                  fontSize: 11,
-                  fontWeight: 700,
-                  background: isActive ? 'rgba(255, 255, 255, 0.2)' : '#f3f4f6',
-                  color: isActive ? '#ffffff' : '#4b5563',
-                  lineHeight: 1,
-                }}>
-                  {count}
-                </span>
-              </button>
-            )
-          })}
-        </div>
-      </div>
-
-      {/* 4. Search and Filter Toolbar */}
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 10,
-        marginBottom: 16,
-        flexWrap: 'wrap',
-      }}>
-        {/* Search Field */}
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          background: '#ffffff',
-          border: '1px solid #e5e7eb',
-          borderRadius: 8,
-          padding: '7px 12px',
-          flex: 1,
-          minWidth: 260,
-          boxShadow: '0 1px 2px rgba(0, 0, 0, 0.02)',
-        }}>
-          <Search size={14} color="#9ca3af" style={{ flexShrink: 0 }} />
+      {/* 2. Search and filters */}
+      <div className="oo-filters">
+        <label className="oo-search">
+          <Search size={15} style={{ flexShrink: 0 }} />
           <input
             type="text"
-            placeholder="Search by Order ID, phone, email, or product..."
+            placeholder="Search order ID, name, phone, email or product"
+            aria-label="Search orders"
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
-            style={{
-              border: 'none',
-              outline: 'none',
-              width: '100%',
-              fontSize: 12,
-              background: 'transparent',
-              color: '#111827',
-              fontFamily: 'inherit',
-            }}
           />
           {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              style={{ border: 'none', background: 'none', cursor: 'pointer', padding: 0, color: '#9ca3af' }}
-            >
-              <X size={13} />
+            <button type="button" onClick={() => setSearchQuery('')} aria-label="Clear search">
+              <X size={14} />
             </button>
           )}
-        </div>
-
-        {/* Date Filter Dropdown */}
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 6,
-          background: '#ffffff',
-          border: '1px solid #e5e7eb',
-          borderRadius: 8,
-          padding: '0 10px',
-          height: 36,
-          boxShadow: '0 1px 2px rgba(0, 0, 0, 0.02)',
-        }}>
-          <Calendar size={13} color="#64748b" />
-          <select
-            value={dateRange}
-            onChange={e => setDateRange(e.target.value)}
-            style={{
-              border: 'none',
-              background: 'transparent',
-              fontSize: 12,
-              fontWeight: 600,
-              color: '#374151',
-              cursor: 'pointer',
-              outline: 'none',
-              fontFamily: 'inherit',
-            }}
-          >
-            <option value="all">All Time</option>
-            <option value="today">Today</option>
-            <option value="yesterday">Yesterday</option>
-            <option value="week">This Week</option>
-            <option value="month">This Month</option>
-            <option value="custom">Custom Range</option>
-          </select>
-        </div>
-
-        {/* Custom Date Pickers */}
-        {dateRange === 'custom' && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <input
-              type="date"
-              value={customStart}
-              onChange={e => setCustomStart(e.target.value)}
-              style={{
-                height: 36,
-                padding: '0 8px',
-                fontSize: 11,
-                border: '1px solid #e5e7eb',
-                borderRadius: 8,
-                background: '#ffffff',
-                color: '#111827',
-                outline: 'none',
-              }}
-            />
-            <span style={{ fontSize: 11, color: '#64748b' }}>to</span>
-            <input
-              type="date"
-              value={customEnd}
-              onChange={e => setCustomEnd(e.target.value)}
-              style={{
-                height: 36,
-                padding: '0 8px',
-                fontSize: 11,
-                border: '1px solid #e5e7eb',
-                borderRadius: 8,
-                background: '#ffffff',
-                color: '#111827',
-                outline: 'none',
-              }}
-            />
-          </div>
-        )}
-
-        {/* Payment Filter */}
-        <select
-          value={paymentFilter}
-          onChange={e => setPaymentFilter(e.target.value)}
-          style={{
-            height: 36,
-            padding: '0 10px',
-            fontSize: 12,
-            fontWeight: 600,
-            color: '#374151',
-            background: '#ffffff',
-            border: '1px solid #e5e7eb',
-            borderRadius: 8,
-            outline: 'none',
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-            boxShadow: '0 1px 2px rgba(0, 0, 0, 0.02)',
-          }}
-        >
-          <option value="ALL">All Payment</option>
+        </label>
+        <select value={paymentFilter} onChange={e => setPaymentFilter(e.target.value)} aria-label="Payment">
+          <option value="ALL">All payments</option>
           <option value="PAID">Paid</option>
           <option value="COD">COD</option>
           <option value="PENDING">Pending</option>
           <option value="FAILED">Failed</option>
         </select>
-
-        {/* Channel Filter */}
-        <select
-          value={channelFilter}
-          onChange={e => setChannelFilter(e.target.value)}
-          style={{
-            height: 36,
-            padding: '0 10px',
-            fontSize: 12,
-            fontWeight: 600,
-            color: '#374151',
-            background: '#ffffff',
-            border: '1px solid #e5e7eb',
-            borderRadius: 8,
-            outline: 'none',
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-            boxShadow: '0 1px 2px rgba(0, 0, 0, 0.02)',
-          }}
-        >
-          <option value="ALL">All Channels</option>
-          <option value="WEBSITE">Website</option>
+        <select value={dateRange} onChange={e => setDateRange(e.target.value)} aria-label="Dates">
+          <option value="all">All time</option>
+          <option value="today">Today</option>
+          <option value="yesterday">Yesterday</option>
+          <option value="week">This week</option>
+          <option value="month">This month</option>
+          <option value="custom">Custom range</option>
         </select>
-
-        {/* More Filters Toggle */}
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          onClick={() => setShowMoreFilters(v => !v)}
-          style={{
-            height: 36,
-            borderRadius: 8,
-            fontSize: 12,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            background: showMoreFilters ? '#f3f4f6' : '#ffffff',
-          }}
-        >
-          <SlidersHorizontal size={13} />
-          More Filters
-        </button>
-
-        {/* Export Button */}
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          onClick={handleExportCSV}
-          style={{
-            height: 36,
-            borderRadius: 8,
-            fontSize: 12,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            marginLeft: 'auto',
-          }}
-        >
-          <Download size={13} />
-          Export
+        {dateRange === 'custom' && (
+          <>
+            <input type="date" value={customStart} onChange={e => setCustomStart(e.target.value)} aria-label="From date" />
+            <input type="date" value={customEnd} onChange={e => setCustomEnd(e.target.value)} aria-label="To date" />
+          </>
+        )}
+        <button type="button" className="oo-icon-btn" onClick={handleExportCSV} title="Export to CSV" aria-label="Export to CSV">
+          <Download size={15} />
         </button>
       </div>
 
-      {/* Expanded More Filters Panel */}
-      {showMoreFilters && (
-        <div style={{
-          background: '#ffffff',
-          border: '1px solid #e5e7eb',
-          borderRadius: 8,
-          padding: '12px 16px',
-          marginBottom: 16,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 16,
-          fontSize: 12,
-          color: '#64748b',
-          flexWrap: 'wrap',
-        }}>
-          <span style={{ fontWeight: 600, color: '#111827' }}>Quick Filter Summary:</span>
-          <span style={{ background: '#f1f5f9', padding: '4px 8px', borderRadius: 6 }}>
-            Scope: {dateRange.toUpperCase()}
-          </span>
-          <span style={{ background: '#f1f5f9', padding: '4px 8px', borderRadius: 6 }}>
-            Status: {statusFilter}
-          </span>
-          <span style={{ background: '#f1f5f9', padding: '4px 8px', borderRadius: 6 }}>
-            Matching: {filteredOrders.length} orders
-          </span>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => {
-              setSearchQuery('')
-              setPaymentFilter('ALL')
-              setChannelFilter('ALL')
-              setStatusFilter('ALL')
-              setDateRange('all')
-            }}
-            style={{ marginLeft: 'auto', fontSize: 11 }}
-          >
-            Reset All Filters
-          </button>
-        </div>
-      )}
-
-      {/* 5. Orders Table + Right-Side Details Drawer */}
-      <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
-        {/* Orders Table Container */}
-        <div style={{
-          flex: selectedOrder ? '1 1 70%' : '1 1 100%',
-          minWidth: 0,
-          background: '#ffffff',
-          border: '1px solid #e5e7eb',
-          borderRadius: 12,
-          boxShadow: '0 1px 2px rgba(0, 0, 0, 0.04)',
-          overflow: 'hidden',
-          transition: 'flex 0.2s ease',
-        }}>
+      {/* 3. Orders list and order details */}
+      <div className="oo-split" ref={splitRef}>
+        <section className="oo-card oo-list">
           {loading ? (
             <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '80px 0', flexDirection: 'column', gap: 12 }}>
               <div className="spinner" />
               <div style={{ fontSize: 13, color: '#64748b' }}>Loading online orders...</div>
             </div>
           ) : filteredOrders.length === 0 ? (
-            <div className="empty-state" style={{ padding: '80px 20px', textAlign: 'center' }}>
+            <div className="empty-state" style={{ padding: '60px 20px', textAlign: 'center' }}>
               <div className="empty-state-icon" style={{ margin: '0 auto 12px' }}><Globe size={28} /></div>
-              <h3 style={{ fontSize: 16, fontWeight: 700, margin: '0 0 6px', color: '#111827' }}>
-                No {statusFilter !== 'ALL' ? statusFilter : ''} Orders Found
-              </h3>
-              <p style={{ fontSize: 12, color: '#64748b', margin: 0 }}>
-                {searchQuery || paymentFilter !== 'ALL' || dateRange !== 'all'
-                  ? 'Try modifying your search or date filter to view orders.'
+              <h3 style={{ fontSize: 16, fontWeight: 700, margin: '0 0 6px', color: '#111827' }}>No orders found</h3>
+              <p style={{ fontSize: 13, color: '#4b5563', margin: '0 0 14px' }}>
+                {hasActiveFilters
+                  ? 'No orders match your search and filters.'
                   : 'Online orders placed on the website will stream in real time.'}
               </p>
+              {hasActiveFilters && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={resetFilters}>Clear filters</button>
+              )}
             </div>
           ) : (
-            <div style={{ overflowX: 'auto', minHeight: 380 }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+            <div className="oo-rows">
+              <table>
                 <thead>
-                  <tr style={{ borderBottom: '1px solid #e5e7eb', background: '#fafafa' }}>
-                    <th style={{ padding: '12px 14px', width: 36 }}>
+                  <tr>
+                    <th className="oo-c-check">
                       <input
                         type="checkbox"
+                        aria-label="Select all orders on this page"
                         checked={paginatedOrders.length > 0 && paginatedOrders.every(o => selectedOrderIds.has(o.id))}
                         onChange={(e) => {
                           const next = new Set(selectedOrderIds)
-                          if (e.target.checked) {
-                            paginatedOrders.forEach(o => next.add(o.id))
-                          } else {
-                            paginatedOrders.forEach(o => next.delete(o.id))
-                          }
+                          paginatedOrders.forEach(o => (e.target.checked ? next.add(o.id) : next.delete(o.id)))
                           setSelectedOrderIds(next)
                         }}
-                        style={{ cursor: 'pointer' }}
                       />
                     </th>
-                    <th style={{ padding: '12px 14px', fontSize: 11, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Order ID</th>
-                    <th style={{ padding: '12px 14px', fontSize: 11, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Date & Time</th>
-                    <th style={{ padding: '12px 14px', fontSize: 11, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Customer</th>
-                    <th style={{ padding: '12px 14px', fontSize: 11, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Items</th>
-                    <th style={{ padding: '12px 14px', fontSize: 11, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Amount</th>
-                    <th style={{ padding: '12px 14px', fontSize: 11, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Payment</th>
-                    <th style={{ padding: '12px 14px', fontSize: 11, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Fulfillment Status</th>
-                    <th style={{ padding: '12px 14px', fontSize: 11, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'right' }}>Actions</th>
+                    <th className="oo-c-order">Order</th>
+                    <th className="oo-c-customer">Customer</th>
+                    <th className="oo-c-items">Items</th>
+                    <th className="oo-c-amount">Amount</th>
+                    <th className="oo-c-status">Status</th>
+                    <th className="oo-c-more" aria-label="Actions" />
                   </tr>
                 </thead>
                 <tbody>
-                  {paginatedOrders.map((order, idx) => {
-                    const isSelected = selectedOrderId === order.id
-                    const isChecked = selectedOrderIds.has(order.id) || isSelected
+                  {paginatedOrders.map(order => {
                     const rawItems = order.online_order_items || []
                     const items = rawItems.length > 0
                       ? rawItems
@@ -1665,69 +1112,37 @@ const OnlineOrders = () => {
                           quantity: 1,
                           line_total: order.subtotal || order.grand_total,
                         }] : [])
-                    const isDropup = paginatedOrders.length >= 3 && idx >= paginatedOrders.length - 2
                     return (
                       <tr
                         key={order.id}
+                        className={selectedOrderId === order.id ? 'is-selected' : ''}
                         onClick={() => setSelectedOrderId(order.id)}
-                        style={{
-                          borderBottom: '1px solid #f1f5f9',
-                          background: isSelected ? '#f0f7ff' : '#ffffff',
-                          cursor: 'pointer',
-                          transition: 'background 0.15s ease',
-                        }}
-                        onMouseEnter={e => {
-                          if (!isSelected) e.currentTarget.style.background = '#f8fafc'
-                        }}
-                        onMouseLeave={e => {
-                          if (!isSelected) e.currentTarget.style.background = '#ffffff'
-                        }}
                       >
-                        {/* Checkbox */}
-                        <td style={{ padding: '12px 14px' }} onClick={e => e.stopPropagation()}>
+                        <td onClick={e => e.stopPropagation()}>
                           <input
                             type="checkbox"
-                            checked={isChecked}
+                            aria-label={`Select ${order.order_number}`}
+                            checked={selectedOrderIds.has(order.id)}
                             onChange={(e) => {
                               const next = new Set(selectedOrderIds)
                               if (e.target.checked) next.add(order.id)
                               else next.delete(order.id)
                               setSelectedOrderIds(next)
                             }}
-                            style={{ cursor: 'pointer' }}
                           />
                         </td>
-
-                        {/* Order ID */}
-                        <td style={{ padding: '12px 14px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span style={{ fontSize: 13, fontWeight: 700, color: '#111827' }}>
-                              {order.order_number}
-                            </span>
-                            <ExternalLink size={12} color="#9ca3af" />
-                          </div>
+                        <td>
+                          <button type="button" className="oo-id">{order.order_number}</button>
+                          <small title={formatDateTime(order.created_at)}>{formatTimelineDate(order.created_at)}</small>
                         </td>
-
-                        {/* Date & Time */}
-                        <td style={{ padding: '12px 14px', fontSize: 12, color: '#475569', whiteSpace: 'nowrap' }}>
-                          {formatDateTime(order.created_at)}
+                        <td>
+                          <b title={order.customer_name}>{order.customer_name || 'Customer'}</b>
+                          <small>{order.customer_phone}</small>
                         </td>
-
-                        {/* Customer */}
-                        <td style={{ padding: '12px 14px' }}>
-                          <div style={{ fontSize: 13, fontWeight: 700, color: '#111827' }}>
-                            {order.customer_name || 'Customer'}
-                          </div>
-                          <div style={{ fontSize: 11, color: '#64748b', marginTop: 1 }}>
-                            {order.customer_phone}
-                          </div>
-                        </td>
-
-                        {/* Items Thumbnails */}
-                        <td style={{ padding: '12px 14px' }}>
+                        <td className="oo-thumbs-cell">
                           {items.length > 0 ? (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                              {items.slice(0, 3).map((item, i) => {
+                            <div className="oo-thumbs">
+                              {items.slice(0, items.length > 3 ? 2 : 3).map((item, i) => {
                                 const img = getItemImage(item)
                                 const allImgs = getItemAllImages(item)
                                 const prod = getItemProduct(item)
@@ -1759,157 +1174,27 @@ const OnlineOrders = () => {
                                   </div>
                                 )
                               })}
-                              {items.length > 3 && (
-                                <span style={{
-                                  fontSize: 10,
-                                  fontWeight: 700,
-                                  color: '#475569',
-                                  background: '#f1f5f9',
-                                  padding: '2px 5px',
-                                  borderRadius: 4,
-                                }}>
-                                  +{items.length - 3}
-                                </span>
-                              )}
+                              {items.length > 3 && <em>+{items.length - 2}</em>}
                             </div>
                           ) : (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                              <div style={{
-                                width: 26,
-                                height: 26,
-                                borderRadius: 6,
-                                background: '#f1f5f9',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                              }}>
-                                <Package size={13} color="#64748b" />
-                              </div>
-                              <span style={{ fontSize: 11, color: '#64748b', fontWeight: 500 }}>
-                                1 item
-                              </span>
-                            </div>
+                            <small>1 item</small>
                           )}
                         </td>
-
-                        {/* Amount */}
-                        <td style={{ padding: '12px 14px', fontSize: 13, fontWeight: 700, color: '#111827', whiteSpace: 'nowrap' }}>
-                          {INR(order.grand_total)}
+                        <td>
+                          <b>{INR(order.grand_total)}</b>
+                          <PaymentText method={order.payment_method} status={order.payment_status} />
                         </td>
-
-                        {/* Payment */}
-                        <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
-                          <TablePaymentBadge method={order.payment_method} status={order.payment_status} />
-                        </td>
-
-                        {/* Fulfillment Status */}
-                        <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
-                          <TableStatusBadge status={order.order_status} />
-                        </td>
-
-                        {/* Actions */}
-                        <td style={{ padding: '12px 14px', textAlign: 'right', whiteSpace: 'nowrap' }} onClick={e => e.stopPropagation()}>
-                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, position: 'relative' }}>
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-icon btn-sm"
-                              onClick={() => setSelectedOrderId(order.id)}
-                              title="View Order Details"
-                              style={{ width: 28, height: 28, borderRadius: 6, border: '1px solid #e5e7eb', color: '#475569' }}
-                            >
-                              <Eye size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-icon btn-sm"
-                              onClick={() => setActionMenuOrderId(actionMenuOrderId === order.id ? null : order.id)}
-                              title="More Actions"
-                              style={{ width: 28, height: 28, borderRadius: 6, border: '1px solid #e5e7eb', color: '#475569' }}
-                            >
-                              <MoreHorizontal size={14} />
-                            </button>
-
-                            {/* Action Dropdown Menu */}
-                            {actionMenuOrderId === order.id && (
-                              <>
-                                {/* Click-away overlay to dismiss menu */}
-                                <div
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    setActionMenuOrderId(null)
-                                  }}
-                                  style={{
-                                    position: 'fixed',
-                                    inset: 0,
-                                    zIndex: 35,
-                                    background: 'transparent',
-                                    cursor: 'default',
-                                  }}
-                                />
-                                <div style={{
-                                  position: 'absolute',
-                                  right: 0,
-                                  ...(isDropup
-                                    ? { bottom: '100%', marginBottom: 6 }
-                                    : { top: '100%', marginTop: 6 }),
-                                  background: '#ffffff',
-                                  border: '1px solid #e5e7eb',
-                                  borderRadius: 8,
-                                  boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.1)',
-                                  zIndex: 40,
-                                  minWidth: 170,
-                                  padding: '5px 0',
-                                  textAlign: 'left',
-                                }}>
-                                  <div
-                                    onClick={() => { setSelectedOrderId(order.id); setActionMenuOrderId(null); }}
-                                    style={{ padding: '8px 12px', fontSize: 12, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, color: '#374151' }}
-                                    onMouseEnter={e => e.currentTarget.style.background = '#f9fafb'}
-                                    onMouseLeave={e => e.currentTarget.style.background = '#ffffff'}
-                                  >
-                                    <Eye size={13} /> View Details
-                                  </div>
-                                  <div
-                                    onClick={() => { handlePrintInvoice(order); setActionMenuOrderId(null); }}
-                                    style={{ padding: '8px 12px', fontSize: 12, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, color: '#374151' }}
-                                    onMouseEnter={e => e.currentTarget.style.background = '#f9fafb'}
-                                    onMouseLeave={e => e.currentTarget.style.background = '#ffffff'}
-                                  >
-                                    <Printer size={13} /> Print Invoice
-                                  </div>
-                                  {(STATUS_TRANSITIONS[order.order_status] || []).map(ns => {
-                                    const isCancel = ns === 'CANCELLED'
-                                    return (
-                                      <div
-                                        key={ns}
-                                        onClick={() => {
-                                          setActionMenuOrderId(null)
-                                          if (ns === 'SHIPPED') setShipModalOrder(order)
-                                          else if (ns === 'CANCELLED') setCancelModalOrder(order)
-                                          else handleStatusChange(order.id, ns, order)
-                                        }}
-                                        style={{
-                                          padding: '8px 12px',
-                                          fontSize: 12,
-                                          cursor: 'pointer',
-                                          display: 'flex',
-                                          alignItems: 'center',
-                                          gap: 8,
-                                          color: isCancel ? '#dc2626' : '#2563eb',
-                                          borderTop: isCancel ? '1px solid #f1f5f9' : 'none',
-                                          fontWeight: 600,
-                                        }}
-                                        onMouseEnter={e => e.currentTarget.style.background = '#f9fafb'}
-                                        onMouseLeave={e => e.currentTarget.style.background = '#ffffff'}
-                                      >
-                                        <ArrowRight size={13} /> {STATUS_CONFIG[ns]?.label || ns}
-                                      </div>
-                                    )
-                                  })}
-                                </div>
-                              </>
-                            )}
-                          </div>
+                        <td><TableStatusBadge status={order.order_status} /></td>
+                        <td onClick={e => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            className="oo-icon-btn oo-icon-btn-sm"
+                            onClick={e => openActionMenu(e, order)}
+                            title="More actions"
+                            aria-label={`More actions for ${order.order_number}`}
+                          >
+                            <MoreHorizontal size={15} />
+                          </button>
                         </td>
                       </tr>
                     )
@@ -1919,22 +1204,10 @@ const OnlineOrders = () => {
             </div>
           )}
 
-          {/* Table Bottom Pagination Bar */}
           {!loading && filteredOrders.length > 0 && (
-            <div style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              padding: '12px 16px',
-              borderTop: '1px solid #e5e7eb',
-              background: '#ffffff',
-              fontSize: 12,
-              color: '#64748b',
-              flexWrap: 'wrap',
-              gap: 12,
-            }}>
+            <div className="oo-foot">
               <div>
-                Showing {(currentPage - 1) * pageSize + 1} – {Math.min(currentPage * pageSize, filteredOrders.length)} of {filteredOrders.length} orders
+                {(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, filteredOrders.length)} of {filteredOrders.length} orders
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -2005,131 +1278,60 @@ const OnlineOrders = () => {
               </div>
             </div>
           )}
-        </div>
+        </section>
 
-        {/* Right-Side Order Details Drawer */}
         {selectedOrder && (
-          <div style={{
-            width: '30%',
-            minWidth: 340,
-            maxWidth: 420,
-            background: '#ffffff',
-            border: '1px solid #e5e7eb',
-            borderRadius: 12,
-            boxShadow: '0 1px 3px rgba(0, 0, 0, 0.05)',
-            position: 'sticky',
-            top: 16,
-            maxHeight: 'calc(100vh - 40px)',
-            display: 'flex',
-            flexDirection: 'column',
-            flexShrink: 0,
-            overflow: 'hidden',
-          }}>
-            {/* Drawer Header */}
-            <div style={{
-              padding: '16px 20px',
-              borderBottom: '1px solid #f1f5f9',
-              flexShrink: 0,
-              background: '#ffffff',
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span style={{ fontSize: 16, fontWeight: 800, color: '#111827' }}>
-                    {selectedOrder.order_number}
-                  </span>
-                  <ExternalLink size={14} color="#9ca3af" />
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <TableStatusBadge status={selectedOrder.order_status} />
-                  <button
-                    type="button"
-                    onClick={() => setSelectedOrderId(null)}
-                    title="Close Details Drawer"
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      padding: 4,
-                      cursor: 'pointer',
-                      color: '#9ca3af',
-                      borderRadius: 6,
-                      display: 'flex',
-                      alignItems: 'center',
-                    }}
-                  >
-                    <X size={18} />
-                  </button>
-                </div>
+          <aside className="oo-card oo-panel" aria-label="Order details">
+            <header>
+              <div>
+                <b>{selectedOrder.order_number}</b>
+                <small>{formatDateTime(selectedOrder.created_at)}</small>
               </div>
-              <div style={{ fontSize: 11, color: '#64748b' }}>
-                Placed on {formatDateTime(selectedOrder.created_at)} · Website Order
-              </div>
-            </div>
+              <TableStatusBadge status={selectedOrder.order_status} />
+              <button type="button" className="oo-close" onClick={() => setSelectedOrderId(null)} title="Close" aria-label="Close order details">
+                <X size={18} />
+              </button>
+            </header>
 
-            {/* Scrollable Center Content */}
-            <div style={{ flex: 1, overflowY: 'auto' }}>
-              {/* Drawer Activity Timeline */}
-              <div style={{
-                padding: '16px 20px',
-                borderBottom: '1px solid #f1f5f9',
-              }}>
-                <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 12 }}>
-                  Order Activity
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 0, position: 'relative' }}>
-                  {timelineSteps.map((step, idx) => (
-                    <div key={step.name} style={{ display: 'flex', gap: 12, position: 'relative', paddingBottom: idx === timelineSteps.length - 1 ? 0 : 16 }}>
-                      {idx < timelineSteps.length - 1 && (
-                        <div style={{
-                          position: 'absolute',
-                          left: 10,
-                          top: 22,
-                          bottom: 0,
-                          width: 2,
-                          background: step.completed ? '#bbf7d0' : '#e5e7eb',
-                        }} />
-                      )}
-                      <div style={{
-                        width: 22,
-                        height: 22,
-                        borderRadius: '50%',
-                        background: step.completed ? '#16a34a' : (step.active ? '#2563eb' : '#f3f4f6'),
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        color: step.completed || step.active ? '#ffffff' : '#9ca3af',
-                        zIndex: 1,
-                        flexShrink: 0,
-                      }}>
-                        {step.completed ? <Check size={13} strokeWidth={3} /> : (step.active ? <Clock size={13} strokeWidth={2.5} /> : <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#9ca3af' }} />)}
-                      </div>
-                      <div style={{ flex: 1, minWidth: 0, marginTop: 1 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <span style={{ fontSize: 12, fontWeight: step.completed || step.active ? 700 : 500, color: step.completed || step.active ? '#111827' : '#9ca3af' }}>
-                            {step.name}
-                          </span>
-                          {step.time && (
-                            <span style={{ fontSize: 11, color: '#64748b' }}>{step.time}</span>
-                          )}
-                        </div>
-                        {step.detail && (
-                          <div style={{ fontSize: 11, color: '#2563eb', fontWeight: 600, marginTop: 3 }}>
-                            {step.detail}
-                          </div>
-                        )}
-                      </div>
-                    </div>
+            <div className="oo-panel-body">
+              <div>
+                <ol className="oo-steps">
+                  {timelineSteps.map(step => (
+                    <li key={step.name} className={step.bad ? 'is-bad' : step.completed ? 'is-done' : ''} title={step.completed && step.time ? step.time : undefined}>
+                      {step.name}
+                      {step.completed && step.time && <small>{step.time.split(',')[0]}</small>}
+                    </li>
                   ))}
-                </div>
+                </ol>
+                {timelineSteps.filter(step => step.detail).map(step => (
+                  <p key={step.name} className="oo-step-note">{step.detail}</p>
+                ))}
               </div>
 
-              {/* Ordered Products */}
-              <div style={{
-                padding: '16px 20px',
-                borderBottom: '1px solid #f1f5f9',
-              }}>
-                <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 12 }}>
-                  Items ({selectedOrder.online_order_items?.length || (selectedOrder.notes ? 1 : 1)})
-                </div>
+              <div className="oo-who">
+                <b>{selectedOrder.customer_name || 'Customer'}</b>
+                <p>
+                  {selectedOrder.customer_phone}
+                  {selectedOrder.customer_phone && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(selectedOrder.customer_phone)
+                        toast.success('Phone copied to clipboard!')
+                      }}
+                      title="Copy phone number"
+                      aria-label="Copy phone number"
+                    >
+                      <Copy size={12} />
+                    </button>
+                  )}
+                </p>
+                {selectedOrder.customer_email && <p>{selectedOrder.customer_email}</p>}
+                <p>{selectedOrder.shipping_address || 'Address provided at checkout'}</p>
+              </div>
+
+              <div>
+                <h3>Items ({selectedOrder.online_order_items?.length || 1})</h3>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   {(selectedOrder.online_order_items && selectedOrder.online_order_items.length > 0) ? (
                     selectedOrder.online_order_items.map((item, i) => {
@@ -2344,15 +1546,7 @@ const OnlineOrders = () => {
                 </div>
               </div>
 
-              {/* Payment Summary */}
-              <div style={{
-                padding: '14px 20px',
-                borderBottom: '1px solid #f1f5f9',
-                fontSize: 12,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 5,
-              }}>
+              <div className="oo-totals">
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b' }}>
                   <span>Subtotal</span>
                   <span>{INR(selectedOrder.subtotal || selectedOrder.grand_total)}</span>
@@ -2372,109 +1566,21 @@ const OnlineOrders = () => {
                   <span>{INR(selectedOrder.grand_total)}</span>
                 </div>
               </div>
-
-              {/* Customer Details & Shipping Address */}
-              <div style={{
-                padding: '16px 20px',
-                display: 'grid',
-                gridTemplateColumns: '1fr 1fr',
-                gap: 12,
-              }}>
-                <div style={{
-                  background: '#f8fafc',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: 8,
-                  padding: '10px 12px',
-                }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', display: 'flex', alignItems: 'center', gap: 5, marginBottom: 6 }}>
-                    <User size={13} color="#64748b" /> Customer Details
-                  </div>
-                  <div style={{ fontSize: 12, fontWeight: 700, color: '#111827' }}>
-                    {selectedOrder.customer_name || 'Customer'}
-                  </div>
-                  <div style={{ fontSize: 11, color: '#475569', marginTop: 3, display: 'flex', alignItems: 'center', gap: 5 }}>
-                    <span>{selectedOrder.customer_phone}</span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        navigator.clipboard.writeText(selectedOrder.customer_phone || '')
-                        toast.success('Phone copied to clipboard!')
-                      }}
-                      title="Copy phone number"
-                      style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: '#64748b' }}
-                    >
-                      <Copy size={11} />
-                    </button>
-                  </div>
-                  {selectedOrder.customer_email && (
-                    <div style={{ fontSize: 11, color: '#64748b', marginTop: 3, wordBreak: 'break-all' }}>
-                      {selectedOrder.customer_email}
-                    </div>
-                  )}
-                </div>
-
-                <div style={{
-                  background: '#f8fafc',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: 8,
-                  padding: '10px 12px',
-                }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', display: 'flex', alignItems: 'center', gap: 5, marginBottom: 6 }}>
-                    <MapPin size={13} color="#64748b" /> Shipping Address
-                  </div>
-                  <div style={{ fontSize: 11, color: '#334155', lineHeight: 1.4 }}>
-                    {selectedOrder.shipping_address || 'Address provided at checkout'}
-                  </div>
-                </div>
-              </div>
             </div>
 
-            {/* Sticky Drawer Footer Actions */}
-            <div style={{
-              padding: '12px 16px',
-              borderTop: '1px solid #e5e7eb',
-              background: '#ffffff',
-              display: 'flex',
-              gap: 8,
-              flexWrap: 'wrap',
-              flexShrink: 0,
-            }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => handlePrintInvoice(selectedOrder)}
-                style={{ flex: 1, fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
-              >
-                <Printer size={13} /> Print Invoice
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={handleExportCSV}
-                style={{ flex: 1, fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
-              >
-                <Download size={13} /> Download
-              </button>
-              {(STATUS_TRANSITIONS[selectedOrder.order_status] || []).map(ns => {
-                const isCancel = ns === 'CANCELLED'
-                return (
-                  <button
-                    key={ns}
-                    type="button"
-                    className={`btn btn-sm ${isCancel ? 'btn-danger' : 'btn-primary'}`}
-                    onClick={() => {
-                      if (ns === 'SHIPPED') setShipModalOrder(selectedOrder)
-                      else if (ns === 'CANCELLED') setCancelModalOrder(selectedOrder)
-                      else handleStatusChange(selectedOrder.id, ns, selectedOrder)
-                    }}
-                    style={{ fontSize: 12 }}
-                  >
-                    {isCancel ? <X size={12} /> : <ArrowRight size={12} />}
-                    {STATUS_CONFIG[ns]?.label || ns}
-                  </button>
-                )
-              })}
+            <footer>
+              {forwardStatus && (
+                <button
+                  type="button"
+                  className={`btn oo-next ${forwardStatus === 'RETURNED' ? 'btn-secondary' : 'btn-primary'}`}
+                  onClick={() => {
+                    if (forwardStatus === 'SHIPPED') setShipModalOrder(selectedOrder)
+                    else handleStatusChange(selectedOrder.id, forwardStatus, selectedOrder)
+                  }}
+                >
+                  {NEXT_STEP_LABELS[forwardStatus]}
+                </button>
+              )}
               {['CANCELLED', 'RETURNED'].includes(selectedOrder.order_status) &&
                 selectedOrder.payment_status === 'PAID' &&
                 ['NONE', 'FAILED', ''].includes(String(selectedOrder.refund_status || 'NONE').toUpperCase()) && (
@@ -2495,10 +1601,81 @@ const OnlineOrders = () => {
                     Initiate Razorpay Refund
                   </button>
                 )}
-            </div>
-          </div>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => handlePrintInvoice(selectedOrder)}
+                title="Print invoice"
+                aria-label="Print invoice"
+              >
+                <Printer size={15} />{!forwardStatus && ' Print invoice'}
+              </button>
+              {nextStatuses.includes('CANCELLED') && (
+                <button type="button" className="btn oo-cancel" onClick={() => setCancelModalOrder(selectedOrder)}>
+                  Cancel
+                </button>
+              )}
+            </footer>
+          </aside>
         )}
       </div>
+
+      {/* Row actions menu */}
+      {actionMenu && createPortal((() => {
+        const { order, ...position } = actionMenu
+        return (
+          <>
+            <div onClick={() => setActionMenu(null)} style={{ position: 'fixed', inset: 0, zIndex: 150 }} />
+            <div className="oo-menu" style={position}>
+              <div
+                onClick={() => { setSelectedOrderId(order.id); setActionMenu(null); }}
+                style={{ padding: '8px 12px', fontSize: 12, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, color: '#374151' }}
+                onMouseEnter={e => e.currentTarget.style.background = '#f9fafb'}
+                onMouseLeave={e => e.currentTarget.style.background = '#ffffff'}
+              >
+                <Eye size={13} /> View Details
+              </div>
+              <div
+                onClick={() => { handlePrintInvoice(order); setActionMenu(null); }}
+                style={{ padding: '8px 12px', fontSize: 12, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, color: '#374151' }}
+                onMouseEnter={e => e.currentTarget.style.background = '#f9fafb'}
+                onMouseLeave={e => e.currentTarget.style.background = '#ffffff'}
+              >
+                <Printer size={13} /> Print Invoice
+              </div>
+              {(STATUS_TRANSITIONS[order.order_status] || []).map(ns => {
+                const isCancel = ns === 'CANCELLED'
+                return (
+                  <div
+                    key={ns}
+                    onClick={() => {
+                      setActionMenu(null)
+                      if (ns === 'SHIPPED') setShipModalOrder(order)
+                      else if (ns === 'CANCELLED') setCancelModalOrder(order)
+                      else handleStatusChange(order.id, ns, order)
+                    }}
+                    style={{
+                      padding: '8px 12px',
+                      fontSize: 12,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      color: isCancel ? '#dc2626' : '#2563eb',
+                      borderTop: isCancel ? '1px solid #f1f5f9' : 'none',
+                      fontWeight: 600,
+                    }}
+                    onMouseEnter={e => e.currentTarget.style.background = '#f9fafb'}
+                    onMouseLeave={e => e.currentTarget.style.background = '#ffffff'}
+                  >
+                    <ArrowRight size={13} /> {STATUS_CONFIG[ns]?.label || ns}
+                  </div>
+                )
+              })}
+            </div>
+          </>
+        )
+      })(), document.body)}
 
       {/* Modal: Shipped with Tracking Number */}
       {shipModalOrder && (
