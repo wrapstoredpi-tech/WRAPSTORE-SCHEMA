@@ -2,6 +2,7 @@ import React from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Plus, Store, Sparkles, PanelLeftClose, PanelLeftOpen, ExternalLink } from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
+import NewOrderAlert from '../common/NewOrderAlert'
 
 const PAGE_META = {
   '/dashboard':          { title: 'Dashboard',          subtitle: 'Store overview and key performance metrics' },
@@ -78,6 +79,8 @@ const Header = ({ isCollapsed = false, toggleSidebar }) => {
       <div className="header-actions">
         {/* Pages can place their own controls here */}
         <div id="header-page-slot" style={{ display: 'contents' }} />
+
+        <NewOrderAlert onOpen={() => navigate('/online-orders')} />
 
         {/* Visit Site & Date Pill (left out on Online Orders to save space) */}
         {pathname !== '/online-orders' && <div className="header-site-pill" style={{
