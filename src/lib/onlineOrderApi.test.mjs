@@ -136,3 +136,39 @@ test('5. Unpaid PENDING order cancels cleanly without touching inventory or faki
   assert.equal(updatePayload.order_status, 'CANCELLED')
   assert.equal(updatePayload.refund_status, 'NONE')
 })
+
+test('6. Returned paid order: the refund button refunds through /api/razorpay/refund', async () => {
+  const calls = []
+  const res = await cancelAndRefundOnlineOrderFromPos({
+    order: { id: 'ord-6', order_number: 'WS-6', order_status: 'RETURNED', payment_status: 'PAID', refund_status: 'NONE' },
+    reason: 'Customer refund for returned order',
+    refundOnly: true,
+    websiteApiUrl: 'https://www.wrapstore.in',
+    accessToken: 'jwt',
+    fetchFn: async (url, opts) => {
+      calls.push({ url, body: JSON.parse(opts.body) })
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, refundId: 'rfnd_r', refundStatus: 'PENDING', refundAmount: 499 }),
+      }
+    },
+  })
+  assert.equal(res.success, true)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, 'https://www.wrapstore.in/api/razorpay/refund')
+  assert.equal(calls[0].body.orderId, 'ord-6')
+  assert.equal(res.refund.refundId, 'rfnd_r')
+})
+
+test('7. Returned order refund is blocked when a refund is already under way', async () => {
+  const res = await cancelAndRefundOnlineOrderFromPos({
+    order: { id: 'ord-7', order_number: 'WS-7', order_status: 'RETURNED', payment_status: 'PAID', refund_status: 'PENDING' },
+    reason: 'Retry',
+    refundOnly: true,
+    websiteApiUrl: 'https://www.wrapstore.in',
+    accessToken: 'jwt',
+    fetchFn: async () => assert.fail('no gateway call'),
+  })
+  assert.equal(res.code, 'DUPLICATE_REFUND')
+})

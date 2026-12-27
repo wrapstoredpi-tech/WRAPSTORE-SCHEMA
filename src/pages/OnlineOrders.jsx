@@ -806,6 +806,7 @@ const OnlineOrders = () => {
         order: targetOrder,
         reason,
         initiateRefund: targetOrder.payment_status === 'PAID',
+        refundOnly: ['CANCELLED', 'RETURNED'].includes(targetOrder.order_status),
         supabaseClient: supabase,
       })
 
@@ -818,16 +819,25 @@ const OnlineOrders = () => {
         return
       }
 
-      const updatedOrder = result.order || {
-        ...targetOrder,
-        order_status: 'CANCELLED',
-        cancelled_reason: reason,
-      }
+      const updatedOrder = result.order || (targetOrder.order_status === 'RETURNED'
+        ? {
+            ...targetOrder,
+            ...(result.refund ? { refund_status: result.refund.refundStatus, refund_id: result.refund.refundId } : {}),
+          }
+        : {
+            ...targetOrder,
+            order_status: 'CANCELLED',
+            cancelled_reason: reason,
+          })
 
       setOrders(prev => prev.map(o => o.id === targetOrder.id ? { ...o, ...updatedOrder } : o))
       setSelectedOrder(prev => prev?.id === targetOrder.id ? { ...prev, ...updatedOrder } : prev)
 
-      if (result.refund?.refundId) {
+      if (result.refund?.refundId && targetOrder.order_status === 'RETURNED') {
+        toast.success(
+          `Returned order #${targetOrder.order_number}: Razorpay refund ${result.refund.refundId} is ${result.refund.refundStatus}.`
+        )
+      } else if (result.refund?.refundId) {
         toast.success(
           `Order #${targetOrder.order_number} cancelled & Razorpay refund ${result.refund.refundId} is ${result.refund.refundStatus}.`
         )
@@ -2465,13 +2475,20 @@ const OnlineOrders = () => {
                   </button>
                 )
               })}
-              {selectedOrder.order_status === 'CANCELLED' &&
+              {['CANCELLED', 'RETURNED'].includes(selectedOrder.order_status) &&
                 selectedOrder.payment_status === 'PAID' &&
                 ['NONE', 'FAILED', ''].includes(String(selectedOrder.refund_status || 'NONE').toUpperCase()) && (
                   <button
                     type="button"
                     className="btn btn-sm btn-danger"
-                    onClick={() => setCancelModalOrder(selectedOrder)}
+                    onClick={() => {
+                      setCancelReasonInput(
+                        selectedOrder.order_status === 'RETURNED'
+                          ? 'Customer refund for returned order'
+                          : (selectedOrder.cancelled_reason || 'Customer refund for cancelled order')
+                      )
+                      setCancelModalOrder(selectedOrder)
+                    }}
                     style={{ fontSize: 12 }}
                   >
                     <RotateCcw size={12} />
@@ -2552,7 +2569,9 @@ const OnlineOrders = () => {
           <div className="modal modal-md" onClick={e => e.stopPropagation()}>
             <div className="modal-header">
               <span className="modal-title" style={{ color: 'var(--danger)' }}>
-                Cancel Order #{cancelModalOrder.order_number}
+                {['CANCELLED', 'RETURNED'].includes(cancelModalOrder.order_status)
+                  ? `Refund Order #${cancelModalOrder.order_number}`
+                  : `Cancel Order #${cancelModalOrder.order_number}`}
               </span>
               <button className="btn btn-ghost btn-icon" onClick={() => setCancelModalOrder(null)}>
                 <X size={16} />
@@ -2560,7 +2579,11 @@ const OnlineOrders = () => {
             </div>
             <div className="modal-body space-y-4">
               <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                {cancelModalOrder.payment_status === 'PAID' ? (
+                {['CANCELLED', 'RETURNED'].includes(cancelModalOrder.order_status) ? (
+                  <>
+                    This refunds the full amount the customer paid ({'\u20B9'}{Number(cancelModalOrder.grand_total || 0).toLocaleString('en-IN')}) through Razorpay. Stock is not changed here{cancelModalOrder.order_status === 'RETURNED' ? ': it was added back when the order was marked Returned' : ''}.
+                  </>
+                ) : cancelModalOrder.payment_status === 'PAID' ? (
                   <>
                     Paid order cancellation &amp; refund must be confirmed via the <strong>WRAP-WEB Razorpay server API</strong>. Stock is restored once atomically, and refund status updates strictly from verified Razorpay gateway responses.
                   </>
@@ -2571,7 +2594,10 @@ const OnlineOrders = () => {
                 )}
               </p>
               <div className="form-group">
-                <label className="form-label">Cancellation Reason <span className="required">*</span></label>
+                <label className="form-label">
+                  {['CANCELLED', 'RETURNED'].includes(cancelModalOrder.order_status) ? 'Refund Reason' : 'Cancellation Reason'}{' '}
+                  <span className="required">*</span>
+                </label>
                 <select
                   className="filter-select"
                   style={{ width: '100%', padding: '8px 12px', marginBottom: 8 }}
@@ -2604,7 +2630,9 @@ const OnlineOrders = () => {
                 disabled={cancelSaving || !cancelReasonInput.trim()}
               >
                 {cancelSaving ? <div className="btn-spinner" /> : <RotateCcw size={14} />}
-                Confirm Cancellation & Restock
+                {['CANCELLED', 'RETURNED'].includes(cancelModalOrder.order_status)
+                  ? 'Refund via Razorpay'
+                  : 'Confirm Cancellation & Restock'}
               </button>
             </div>
           </div>

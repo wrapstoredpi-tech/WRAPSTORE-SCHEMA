@@ -34,6 +34,7 @@ export async function cancelAndRefundOnlineOrderFromPos({
   order,
   reason,
   initiateRefund = true,
+  refundOnly = false,
   supabaseClient,
   fetchFn = typeof fetch === 'function' ? fetch : null,
   websiteApiUrl = getWebsiteApiBaseUrl(),
@@ -52,7 +53,19 @@ export async function cancelAndRefundOnlineOrderFromPos({
   const paymentStatus = String(order.payment_status || 'PENDING').trim().toUpperCase()
   const refundStatus = String(order.refund_status || 'NONE').trim().toUpperCase()
 
-  if (NON_CANCELLABLE_STATUSES.has(orderStatus)) {
+  // A returned paid order can still be refunded (stock went back when it was marked Returned).
+  // Only when the staff pressed the refund button (refundOnly), never as a "cancel".
+  const isReturnedRefund =
+    refundOnly && orderStatus === 'RETURNED' && paymentStatus === 'PAID' && initiateRefund
+  if (isReturnedRefund) {
+    if (refundStatus === 'PROCESSED' || refundStatus === 'PENDING') {
+      return {
+        success: false,
+        code: 'DUPLICATE_REFUND',
+        error: `Refund is already ${refundStatus}${order.refund_id ? ` (${order.refund_id})` : ''} for order #${order.order_number || order.id}.`,
+      }
+    }
+  } else if (NON_CANCELLABLE_STATUSES.has(orderStatus)) {
     return {
       success: false,
       code: 'ORDER_NOT_CANCELLABLE',
@@ -75,7 +88,7 @@ export async function cancelAndRefundOnlineOrderFromPos({
         error: `Refund is already ${refundStatus}${order.refund_id ? ` (${order.refund_id})` : ''} for order #${order.order_number || order.id}.`,
       }
     }
-  } else if (!ALLOWED_CANCEL_STATUSES.has(orderStatus)) {
+  } else if (!isReturnedRefund && !ALLOWED_CANCEL_STATUSES.has(orderStatus)) {
     return {
       success: false,
       code: 'ORDER_NOT_CANCELLABLE',
@@ -127,14 +140,14 @@ export async function cancelAndRefundOnlineOrderFromPos({
       }
     }
 
-    // Retry refund only when order is already CANCELLED and refund was NONE/FAILED
-    const endpoint =
-      orderStatus === 'CANCELLED'
-        ? `${baseUrl}/api/razorpay/refund`
-        : `${baseUrl}/api/admin/orders`
+    // Refund only when the order is already CANCELLED or RETURNED and refund was NONE/FAILED
+    const refundOnlyCall = orderStatus === 'CANCELLED' || orderStatus === 'RETURNED'
+    const endpoint = refundOnlyCall
+      ? `${baseUrl}/api/razorpay/refund`
+      : `${baseUrl}/api/admin/orders`
 
     const payload =
-      orderStatus === 'CANCELLED'
+      refundOnlyCall
         ? { orderId: order.id, reason: cleanReason }
         : {
             action: 'cancel',
