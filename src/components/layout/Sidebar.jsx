@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, ShoppingBag, Tag, Package, Warehouse,
@@ -52,6 +52,13 @@ const Sidebar = ({ isCollapsed = false, toggleSidebar }) => {
   const { profile, signOut, isSuperAdmin, isStoreManager } = useAuth()
   const navigate = useNavigate()
   const [pendingCount, setPendingCount] = useState(0)
+  const { pathname } = useLocation()
+  const navRef = useRef(null)
+
+  // On short laptop screens the menu scrolls, so keep the current page's item in sight
+  useEffect(() => {
+    navRef.current?.querySelector?.('.sidebar-nav-item.active')?.scrollIntoView({ block: 'nearest' })
+  }, [pathname, isCollapsed])
 
   useEffect(() => {
     if (!isSuperAdmin) return
@@ -119,7 +126,7 @@ const Sidebar = ({ isCollapsed = false, toggleSidebar }) => {
       </div>
 
       {/* Navigation */}
-      <nav className="sidebar-nav">
+      <nav className="sidebar-nav" ref={navRef}>
         {/* Overview */}
         {!isCollapsed && <div className="sidebar-section-label">Overview</div>}
         <NavItem to="/dashboard" icon={LayoutDashboard} label="Dashboard" isCollapsed={isCollapsed} />

@@ -13,6 +13,7 @@ const PAGE_META = {
   '/inventory':          { title: 'Inventory',            subtitle: 'Track physical stock levels and movement audit logs' },
   '/smart-inventory':    { title: 'Smart Inventory',      subtitle: 'Dynamic intelligence, 30-day velocity, and restock alerts' },
   '/billing':            { title: 'New Invoice',          subtitle: 'Create physical store sales and dispatch PDF invoices' },
+  '/online-orders':      { title: 'Online Orders',        subtitle: '' },
   '/invoices':           { title: 'Invoice History',      subtitle: 'View, print, download, and monitor WhatsApp delivery' },
   '/sales':              { title: 'Sales Analytics',      subtitle: 'Revenue trends, order counts, and category distribution' },
   '/customers':          { title: 'Customers',            subtitle: 'Patron directory, order frequency, and lifetime spend' },
@@ -71,8 +72,11 @@ const Header = ({ isCollapsed = false, toggleSidebar }) => {
       </div>
 
       <div className="header-actions">
-        {/* Visit Site & Date Pill */}
-        <div style={{
+        {/* Pages can place their own controls here */}
+        <div id="header-page-slot" style={{ display: 'contents' }} />
+
+        {/* Visit Site & Date Pill (left out on Online Orders to save space) */}
+        {pathname !== '/online-orders' && <div style={{
           display: 'flex',
           alignItems: 'center',
           gap: 8,
@@ -120,7 +124,7 @@ const Header = ({ isCollapsed = false, toggleSidebar }) => {
           </a>
           <span style={{ color: '#cbd5e1' }}>•</span>
           <span style={{ color: '#64748b' }}>{dateStr}</span>
-        </div>
+        </div>}
 
         {/* Quick New Invoice Button (if not already on billing) */}
         {!isBilling && (
