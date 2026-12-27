@@ -423,14 +423,7 @@ const OnlineOrders = () => {
     let t2 = null
     const channel = supabase
       .channel('online-orders-live-sync-v4')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'online_orders' }, (payload) => {
-        if (payload.eventType === 'INSERT') {
-          const newOrder = payload.new
-          toast.success(
-            `🔔 New Website Order! #${newOrder.order_number || ''} — ₹${Number(newOrder.grand_total || 0).toLocaleString('en-IN')}`,
-            { duration: 6000 }
-          )
-        }
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'online_orders' }, () => {
         fetchOrders(true)
         // Follow up fetches in case items were written immediately following the order header
         if (t1) clearTimeout(t1)
