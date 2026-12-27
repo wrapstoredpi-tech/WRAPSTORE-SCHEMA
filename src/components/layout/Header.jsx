@@ -14,6 +14,10 @@ const PAGE_META = {
   '/smart-inventory':    { title: 'Smart Inventory',      subtitle: 'Dynamic intelligence, 30-day velocity, and restock alerts' },
   '/billing':            { title: 'New Invoice',          subtitle: 'Create physical store sales and dispatch PDF invoices' },
   '/online-orders':      { title: 'Online Orders',        subtitle: '' },
+  '/combos':             { title: 'Add Combo',            subtitle: 'Bundle products into combos with their own price' },
+  '/products/add-combo': { title: 'Add Combo',           subtitle: 'Bundle products into combos with their own price' },
+  '/online-sales':       { title: 'Manual Channel Sales', subtitle: 'Log sales made on Instagram, WhatsApp and other channels' },
+  '/settings/system-status': { title: 'System Status',    subtitle: 'Check the connection to the database and services' },
   '/invoices':           { title: 'Invoice History',      subtitle: 'View, print, download, and monitor WhatsApp delivery' },
   '/sales':              { title: 'Sales Analytics',      subtitle: 'Revenue trends, order counts, and category distribution' },
   '/customers':          { title: 'Customers',            subtitle: 'Patron directory, order frequency, and lifetime spend' },
@@ -76,7 +80,7 @@ const Header = ({ isCollapsed = false, toggleSidebar }) => {
         <div id="header-page-slot" style={{ display: 'contents' }} />
 
         {/* Visit Site & Date Pill (left out on Online Orders to save space) */}
-        {pathname !== '/online-orders' && <div style={{
+        {pathname !== '/online-orders' && <div className="header-site-pill" style={{
           display: 'flex',
           alignItems: 'center',
           gap: 8,
@@ -162,7 +166,7 @@ const Header = ({ isCollapsed = false, toggleSidebar }) => {
           }}>
             {initials}
           </div>
-          <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)', paddingRight: 4 }}>
+          <span className="header-user-name" style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)', paddingRight: 4 }}>
             {profile?.full_name?.split(' ')[0] || 'Admin'}
           </span>
         </div>

@@ -165,7 +165,7 @@ const SmartInventory = () => {
       </div>
 
       {/* KPI Cards / Filter Tabs */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16, marginBottom: 20 }}>
+      <div className="stat-row" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16, marginBottom: 20 }}>
         {/* Low Stock */}
         <div
           className="stat-card"
@@ -258,7 +258,7 @@ const SmartInventory = () => {
             onChange={e => setSearch(e.target.value)}
           />
         </div>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {[
             { id: 'ALL', label: 'All Products' },
             { id: 'LOW_STOCK', label: 'Low Stock' },
@@ -305,9 +305,9 @@ const SmartInventory = () => {
                   : '4px solid #e5e7eb',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
                 {/* Product Meta */}
-                <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ flex: '1 1 260px', minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
                     <code style={{ background: '#f3f4f6', padding: '2px 6px', borderRadius: 4, fontSize: 11, fontWeight: 700 }}>
                       {prod.product_id}

@@ -2027,3 +2027,22 @@ input[type="range"]::-webkit-slider-thumb {
 @media (max-width: 768px) {
   .oo-live { display: none; }
 }
+
+/* ---- Phones and small screens: pages stack, header fits, menu slides in ---- */
+@media (max-width: 900px) {
+  .page-split { grid-template-columns: minmax(0, 1fr) !important; }
+}
+@media (max-width: 768px) {
+  .sidebar { transition: transform 0.25s ease; }
+  .sidebar.open { box-shadow: 0 0 40px rgba(0, 0, 0, 0.4); }
+  .sidebar-backdrop { position: fixed; inset: 0; z-index: 99; background: rgba(17, 24, 39, 0.45); }
+  .header { padding: 0 14px; gap: 10px; }
+  .header-title { min-width: 0; }
+  .header-title h1 { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .header-subtitle, .header-site-pill, .header-user-name { display: none !important; }
+  .header-actions { gap: 8px; }
+  .stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+}
+@media (max-width: 420px) {
+  .stat-grid { grid-template-columns: minmax(0, 1fr); }
+}

@@ -879,7 +879,7 @@ const Billing = () => {
         />
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 380px', gap: 20, alignItems: 'start' }}>
+      <div className="page-split" style={{ display: 'grid', gridTemplateColumns: '1fr 380px', gap: 20, alignItems: 'start' }}>
 
         {/* ---- LEFT: Product Search ---- */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>

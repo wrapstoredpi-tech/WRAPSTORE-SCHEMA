@@ -48,7 +48,7 @@ const NavItem = ({ to, icon: Icon, label, badge, isCollapsed }) => {
   )
 }
 
-const Sidebar = ({ isCollapsed = false, toggleSidebar }) => {
+const Sidebar = ({ isCollapsed = false, isOpen = false, toggleSidebar }) => {
   const { profile, signOut, isSuperAdmin, isStoreManager } = useAuth()
   const navigate = useNavigate()
   const [pendingCount, setPendingCount] = useState(0)
@@ -100,7 +100,7 @@ const Sidebar = ({ isCollapsed = false, toggleSidebar }) => {
         : ''
 
   return (
-    <aside className={`sidebar ${isCollapsed ? 'collapsed' : ''}`}>
+    <aside className={`sidebar ${isCollapsed ? 'collapsed' : ''} ${isOpen ? 'open' : ''}`}>
       {/* Branded Logo */}
       <div className="sidebar-logo" style={{ justifyContent: isCollapsed ? 'center' : 'flex-start', padding: isCollapsed ? '16px 0' : '20px 20px 16px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>

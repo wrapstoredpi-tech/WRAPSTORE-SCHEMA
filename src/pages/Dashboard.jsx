@@ -805,7 +805,7 @@ const Dashboard = () => {
       </div>
 
       {/* Sales Overview & Inventory Overview Charts */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1.1fr', gap: 20, marginBottom: 20 }}>
+      <div className="page-split" style={{ display: 'grid', gridTemplateColumns: '1.6fr 1.1fr', gap: 20, marginBottom: 20 }}>
         {/* Sales Overview Chart: Both Lines + Combined */}
         <div className="card">
           <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -897,7 +897,7 @@ const Dashboard = () => {
       </div>
 
       {/* Top Selling Products & Recent Invoices */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.3fr', gap: 20 }}>
+      <div className="page-split" style={{ display: 'grid', gridTemplateColumns: '1fr 1.3fr', gap: 20 }}>
         {/* Top Selling Products */}
         <div className="card" style={{ padding: 0 }}>
           <div className="card-header" style={{ padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
