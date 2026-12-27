@@ -104,6 +104,8 @@ function installMinimalDom() {
 
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   globalThis.window = globalThis
+  globalThis.addEventListener = () => {}
+  globalThis.removeEventListener = () => {}
   globalThis.document = doc
   globalThis.HTMLElement = MiniElement
   globalThis.HTMLInputElement = MiniElement

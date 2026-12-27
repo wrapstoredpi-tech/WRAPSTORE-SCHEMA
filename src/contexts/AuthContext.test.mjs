@@ -104,6 +104,10 @@ function installMinimalDom() {
 
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   globalThis.window = globalThis
+  const windowEvents = new EventTarget()
+  globalThis.addEventListener = windowEvents.addEventListener.bind(windowEvents)
+  globalThis.removeEventListener = windowEvents.removeEventListener.bind(windowEvents)
+  globalThis.dispatchEvent = windowEvents.dispatchEvent.bind(windowEvents)
   globalThis.document = doc
   globalThis.HTMLElement = MiniElement
   globalThis.HTMLInputElement = MiniElement
@@ -481,6 +485,35 @@ test('AuthProvider clears user, profile, session, and permissions on logout', as
   assert.equal(getAuth().isSuperAdmin, false)
   assert.equal(getAuth().isStoreManager, false)
   assert.equal(getAuth().refreshProfile(), null)
+  await unmount()
+})
+
+test('AuthProvider signs out when the saved login disappears without an auth event', async () => {
+  const session = { access_token: 'tok-1', user: { id: 'u-1', email: 'owner@wrapstore.in' } }
+  const mock = createSupabaseMock({
+    initialSession: session,
+    profileHandler: async (id) => ({ data: { id, role: 'super_admin', is_active: true }, error: null }),
+  })
+  const { getAuth, unmount } = await mountAuthConsumer(mock)
+  const focusTab = () => act(async () => { globalThis.dispatchEvent(new Event('focus')) })
+
+  await focusTab()
+  assert.equal(getAuth().isSuperAdmin, true, 'a valid login is kept')
+
+  mock.auth.getSession = async () => ({ data: { session: null }, error: { message: 'Failed to fetch' } })
+  await focusTab()
+  assert.equal(getAuth().isSuperAdmin, true, 'a dropped connection does not sign staff out')
+
+  mock.auth.getSession = async () => ({ data: { session: null }, error: null })
+  await focusTab()
+  assert.equal(getAuth().user, null)
+  assert.equal(getAuth().isStoreManager, false)
+  assert.equal(getAuth().loading, false)
+  assert.equal(getAuth().sessionLost, true)
+
+  await act(async () => { await mock.emitAuthChange('SIGNED_IN', session) })
+  assert.equal(getAuth().isSuperAdmin, true)
+  assert.equal(getAuth().sessionLost, false)
   await unmount()
 })
 

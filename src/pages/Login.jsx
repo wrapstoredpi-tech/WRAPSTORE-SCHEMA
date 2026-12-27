@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Eye, EyeOff, AlertCircle, LogIn } from 'lucide-react'
-import { UNAUTHORIZED_POS_MESSAGE, useAuth } from '../contexts/AuthContext'
+import { SESSION_LOST_MESSAGE, UNAUTHORIZED_POS_MESSAGE, useAuth } from '../contexts/AuthContext'
 import logo from '../assets/logo.png'
 
 const Login = () => {
@@ -10,7 +10,7 @@ const Login = () => {
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
-  const { signIn, user, loading: authLoading, isStoreManager } = useAuth()
+  const { signIn, user, loading: authLoading, isStoreManager, sessionLost } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
 
@@ -19,6 +19,8 @@ const Login = () => {
       setError(UNAUTHORIZED_POS_MESSAGE)
     }
   }, [location.state, authLoading, user, isStoreManager])
+
+  const notice = error || (sessionLost ? SESSION_LOST_MESSAGE : '')
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -55,10 +57,10 @@ const Login = () => {
           <h2 className="login-title">Welcome back</h2>
           <p className="login-subtitle">Sign in to your admin account</p>
 
-          {error && (
+          {notice && (
             <div className="login-error">
               <AlertCircle size={15} style={{ flexShrink: 0 }} />
-              {error}
+              {notice}
             </div>
           )}
 

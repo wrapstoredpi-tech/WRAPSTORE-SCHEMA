@@ -6,6 +6,10 @@ const AuthContext = createContext({})
 export const UNAUTHORIZED_POS_MESSAGE =
   'Your account is not authorized to access the WrapStore POS. Contact your administrator.'
 
+export const SESSION_LOST_MESSAGE = 'You were signed out. Please sign in again.'
+
+const SESSION_CHECK_MS = 30_000
+
 export const useAuth = () => {
   const context = useContext(AuthContext)
   if (!context) {
@@ -47,6 +51,7 @@ export const AuthProvider = ({ children }) => {
   const [profile, setProfile] = useState(null)
   const [session, setSession] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [sessionLost, setSessionLost] = useState(false)
 
   const mountedRef = useRef(true)
   const latestRequestIdRef = useRef(0)
@@ -151,6 +156,7 @@ export const AuthProvider = ({ children }) => {
     if (mountedRef.current) {
       setSession(nextSession)
       setUser(nextUser)
+      setSessionLost(false)
     }
 
     return fetchProfile(nextUserId)
@@ -201,6 +207,36 @@ export const AuthProvider = ({ children }) => {
       subscription?.unsubscribe()
     }
   }, [clearAuthState, syncSession])
+
+  // Clearing the browser's site data removes the saved login without any auth event.
+  // The page would then stay open while every request goes out signed out.
+  useEffect(() => {
+    let active = true
+
+    const checkSession = async () => {
+      const userId = activeUserIdRef.current
+      if (!userId) return
+      try {
+        const { data, error } = await supabase.auth.getSession()
+        // An error can be a dropped connection during a token refresh, so keep the page open
+        if (!active || error || data?.session || activeUserIdRef.current !== userId) return
+        clearAuthState(true)
+        setSessionLost(true)
+      } catch (err) {
+        console.warn('Session check failed, trying again shortly:', err?.message || err)
+      }
+    }
+
+    const interval = setInterval(checkSession, SESSION_CHECK_MS)
+    window.addEventListener('focus', checkSession)
+    document.addEventListener('visibilitychange', checkSession)
+    return () => {
+      active = false
+      clearInterval(interval)
+      window.removeEventListener('focus', checkSession)
+      document.removeEventListener('visibilitychange', checkSession)
+    }
+  }, [clearAuthState])
 
   const signIn = useCallback(async (email, password) => {
     try {
@@ -267,6 +303,7 @@ export const AuthProvider = ({ children }) => {
     profile,
     session,
     loading,
+    sessionLost,
     signIn,
     signOut,
     isSuperAdmin,
