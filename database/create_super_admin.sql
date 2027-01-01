@@ -5,13 +5,19 @@
 -- ============================================================
 -- Credentials:
 --   Email    : admin@wrapstore.com
---   Password : WrapAdmin@2026
+--   Password : set v_password below to a strong, private one before running.
+--              Never commit it. The script stops if it has not been changed.
 -- ============================================================
 
 DO $$
 DECLARE
   v_user_id UUID;
+  v_password TEXT := 'CHANGE_ME';
 BEGIN
+  IF v_password = 'CHANGE_ME' OR length(v_password) < 14 THEN
+    RAISE EXCEPTION 'Set a strong password (14+ characters) in v_password first.';
+  END IF;
+
 
   -- Step 1: Check if auth user already exists
   SELECT id INTO v_user_id
@@ -42,7 +48,7 @@ BEGIN
       'authenticated',
       'authenticated',
       'admin@wrapstore.com',
-      crypt('WrapAdmin@2026', gen_salt('bf')),
+      crypt(v_password, gen_salt('bf')),
       NOW(),
       '{"full_name": "Super Admin", "role": "super_admin"}'::jsonb,
       NOW(),
@@ -58,13 +64,13 @@ BEGIN
   ELSE
     -- User already exists — update password just in case
     UPDATE auth.users
-    SET encrypted_password    = crypt('WrapAdmin@2026', gen_salt('bf')),
+    SET encrypted_password    = crypt(v_password, gen_salt('bf')),
         email_confirmed_at    = COALESCE(email_confirmed_at, NOW()),
         raw_user_meta_data    = '{"full_name": "Super Admin", "role": "super_admin"}'::jsonb,
         updated_at            = NOW()
     WHERE id = v_user_id;
 
-    RAISE NOTICE 'Auth user already exists (id: %). Password reset to WrapAdmin@2026.', v_user_id;
+    RAISE NOTICE 'Auth user already exists (id: %). Password reset.', v_user_id;
   END IF;
 
   -- Step 2: Upsert the profile with super_admin role
