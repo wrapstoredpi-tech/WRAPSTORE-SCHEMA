@@ -10,8 +10,17 @@ WHERE email = 'admin@wrapstore.in';
 
 -- ============================================================
 -- Method 2: Create Super Admin directly via SQL (if not already created via UI)
--- Default Password set below: Admin@123456
+-- The password is a placeholder. Put a strong, private one in before running, and
+-- never commit it: this script stops if it has not been changed.
 -- ============================================================
+DO $$
+DECLARE
+  v_password TEXT := 'CHANGE_ME';
+BEGIN
+IF v_password = 'CHANGE_ME' OR length(v_password) < 14 THEN
+  RAISE EXCEPTION 'Set a strong password (14+ characters) in v_password first.';
+END IF;
+
 INSERT INTO auth.users (
   instance_id,
   id,
@@ -30,13 +39,14 @@ INSERT INTO auth.users (
   'authenticated',
   'authenticated',
   'admin@wrapstore.in',
-  crypt('Admin@123456', gen_salt('bf')),
+  crypt(v_password, gen_salt('bf')),
   now(),
   '{"provider":"email","providers":["email"]}',
   '{"full_name":"WrapStore Super Admin", "role":"super_admin"}',
   now(),
   now()
 ) ON CONFLICT (email) DO NOTHING;
+END $$;
 
 -- Ensure profile role is updated to super_admin
 UPDATE public.profiles

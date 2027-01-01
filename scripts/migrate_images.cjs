@@ -2,6 +2,14 @@ const { createClient } = require('@supabase/supabase-js')
 
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL
 const SUPABASE_KEY = process.env.VITE_SUPABASE_ANON_KEY
+// Pass these for the one run only. Do not put them in a file that gets committed.
+const ADMIN_EMAIL = process.env.MIGRATE_ADMIN_EMAIL
+const ADMIN_PASSWORD = process.env.MIGRATE_ADMIN_PASSWORD
+
+if (!ADMIN_EMAIL || !ADMIN_PASSWORD) {
+  console.error('Set MIGRATE_ADMIN_EMAIL and MIGRATE_ADMIN_PASSWORD before running this script.')
+  process.exit(1)
+}
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY)
 
@@ -10,8 +18,8 @@ async function migrate() {
 
   // Authenticate as Super Admin to get valid session for Supabase Storage uploads
   const { data: authData, error: authErr } = await supabase.auth.signInWithPassword({
-    email: 'admin@wrapstore.com',
-    password: 'Admin@123456',
+    email: ADMIN_EMAIL,
+    password: ADMIN_PASSWORD,
   })
 
   if (authErr) {

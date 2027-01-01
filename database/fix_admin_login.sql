@@ -4,20 +4,26 @@
 -- ============================================================
 
 -- Step 1: Create or update password for admin@wrapstore.com in auth.users
--- This sets the login password to: Admin@123456
+-- The password is a placeholder. Put a strong, private one in before running, and
+-- never commit it: this script stops if it has not been changed.
 
 DO $$
 DECLARE
   v_user_id UUID;
+  v_password TEXT := 'CHANGE_ME';
 BEGIN
+  IF v_password = 'CHANGE_ME' OR length(v_password) < 14 THEN
+    RAISE EXCEPTION 'Set a strong password (14+ characters) in v_password first.';
+  END IF;
+
   -- Check if user exists in auth.users
   SELECT id INTO v_user_id FROM auth.users WHERE email = 'admin@wrapstore.com';
 
   IF v_user_id IS NOT NULL THEN
-    -- Update existing user's password to Admin@123456
+    -- Update existing user's password
     UPDATE auth.users
     SET 
-      encrypted_password = crypt('Admin@123456', gen_salt('bf')),
+      encrypted_password = crypt(v_password, gen_salt('bf')),
       email_confirmed_at = COALESCE(email_confirmed_at, now()),
       updated_at = now()
     WHERE id = v_user_id;
@@ -31,7 +37,7 @@ BEGIN
       raw_app_meta_data, raw_user_meta_data, created_at, updated_at
     ) VALUES (
       '00000000-0000-0000-0000-000000000000', v_user_id, 'authenticated', 'authenticated',
-      'admin@wrapstore.com', crypt('Admin@123456', gen_salt('bf')), now(),
+      'admin@wrapstore.com', crypt(v_password, gen_salt('bf')), now(),
       '{"provider":"email","providers":["email"]}', '{"full_name":"Super Admin"}', now(), now()
     );
   END IF;
